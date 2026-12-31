@@ -123,7 +123,7 @@ export class Guide {
       this.autoAnswer = false;
       const key = this.state.settings?.voice_key ?? "";
       this.set({ phase: "listening", hint: `正在听，松开 ${key} 结束`, spoken: "", marks: [] });
-    } else if (step === "recognizing") this.set({ phase: "listening", hint: "正在识别…" });
+    } else if (step === "recognizing") this.set({ phase: "listening", hint: "" });
     else if (step === "question") this.askSpoken(text).catch(console.error);
     else if (step === "nothing") this.show("error", "没有听清，请按住再说一次", [], undefined, 3);
     else this.show("error", text, [], undefined, 6);
