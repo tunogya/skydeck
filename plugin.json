@@ -1,0 +1,11 @@
+{
+  "name": "Skydeck",
+  "author": "deck",
+  "flags": [],
+  "api_version": 1,
+  "publish": {
+    "tags": ["ai", "overlay", "guide"],
+    "description": "Claude looks at your game and draws hints, circles and arrows on top of it.",
+    "image": ""
+  }
+}
