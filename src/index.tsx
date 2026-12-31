@@ -15,7 +15,9 @@ const EFFORTS = [
   { data: "medium", label: "仔细" },
   { data: "high", label: "深入（最慢）" },
 ];
-const CORNERS = [
+const PLACES = [
+  { data: "top-center", label: "顶部居中" },
+  { data: "middle-left", label: "左侧中间" },
   { data: "bottom-left", label: "左下角" },
   { data: "bottom-right", label: "右下角" },
   { data: "top-left", label: "左上角" },
@@ -111,7 +113,7 @@ const Panel: FC = () => {
           onChange={(o) => guide.save("hotkey", o.data)} />
       </PanelSectionRow>
       <PanelSectionRow>
-        <DropdownItem label="小螃蟹的位置" rgOptions={CORNERS} selectedOption={settings.crab}
+        <DropdownItem label="小螃蟹的位置" rgOptions={PLACES} selectedOption={settings.crab}
           onChange={(o) => guide.save("crab", o.data)} />
       </PanelSectionRow>
       <PanelSectionRow>

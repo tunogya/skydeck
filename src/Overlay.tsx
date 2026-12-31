@@ -79,7 +79,8 @@ const Crab: FC<{ color: string; mood: Mood }> = ({ color, mood }) => {
   const blocks = [...BODY, ...LEGS.map((x, i) => [x, 8, 1, mood === "thinking" && (step + i) % 2 ? 1 : 2])];
   const draw = ([x, y, width, height]: number[]) => <rect key={`${x},${y}`} {...{ x, y, width, height }} />;
   return (
-    <svg width="54" height="36" viewBox="0 -1 18 12" shapeRendering="crispEdges" style={{ flexShrink: 0 }}>
+    <svg width="54" height="36" viewBox="0 -1 18 12" shapeRendering="crispEdges"
+      style={{ flexShrink: 0, opacity: mood === "resting" ? 0.4 : 0.7, transition: "opacity .3s" }}>
       <g stroke="rgb(20,12,8)" strokeWidth="1.6">{blocks.map(draw)}</g>
       <g fill={color}>{blocks.map(draw)}</g>
       <g fill="#140c08">{(blinking ? EYES.map(([x, , w]) => [x, 3, w, 0.5]) : EYES).map(draw)}</g>
@@ -118,13 +119,19 @@ const Caption: FC<{ text: string }> = ({ text }) => {
 
 type Mood = "resting" | "listening" | "thinking" | "failed";
 
-/** The crab has one fixed place in a corner. What it has to say stands next to it. */
-const Mascot: FC<{ corner: string; mood: Mood; text: string }> = ({ corner, mood, text }) => {
-  const right = corner.endsWith("right");
+/** The crab has one fixed place at the edge of the screen. What it has to say stands next to it,
+ * or below it at the top centre, so that the crab itself never moves. */
+const Mascot: FC<{ place: string; mood: Mood; text: string }> = ({ place, mood, text }) => {
+  const right = place.endsWith("right");
+  const centre = place === "top-center";
+  const horizontal = centre ? { left: "50%", transform: "translateX(-50%)", width: "max-content" }
+    : right ? { right: 20 } : { left: 20 };
+  const vertical = place.startsWith("middle") ? { top: "50%", transform: "translateY(-50%)" }
+    : centre ? { top: 8 } : place.startsWith("top") ? { top: 20 } : { bottom: 20 };
   return (
     <div className={INK} style={{
-      position: "absolute", [right ? "right" : "left"]: 20, [corner.startsWith("top") ? "top" : "bottom"]: 20,
-      display: "flex", flexDirection: right ? "row-reverse" : "row", alignItems: "center", gap: 10, maxWidth: "76%",
+      position: "absolute", ...horizontal, ...vertical,
+      display: "flex", flexDirection: centre ? "column" : right ? "row-reverse" : "row", alignItems: "center", gap: centre ? 2 : 10, maxWidth: "76%",
       color: mood === "failed" ? "#fff" : ORANGE, fontSize: 22, fontWeight: 600, lineHeight: "30px", ...OUTLINE,
     }}>
       <Crab color={mood === "failed" ? RED : CLAUDE} mood={mood} />
@@ -197,7 +204,7 @@ export const Overlay: FC = () => {
       <KeepComposited />
       {tick && <Tick />}
       {marks.map((mark, i) => <Shape key={i} mark={mark} />)}
-      <Mascot corner={settings?.crab ?? "bottom-left"} mood={mood} text={says} />
+      <Mascot place={settings?.crab ?? "top-center"} mood={mood} text={says} />
       {caption && <Caption key={run} text={hint} />}
     </div>
   );

@@ -31,7 +31,7 @@ DEFAULTS = {
     "hotkey": "R5",
     "voice_key": "L4",
     "interval": 30,
-    "crab": "bottom-left",
+    "crab": "top-center",
     "crab_idle": True,
     "goals": {},
 }
@@ -51,7 +51,7 @@ Write the keys in that order: the player sees the answer while you write it.
 - marks: 0 to 8 items, as few as will do, that point at things visible in this screenshot. Coordinates are absolute pixels in the screenshot, origin top left. (x1,y1)-(x2,y2) is the bounding box of the thing. To show a way to go, mark the exit, door or path itself.
 - label: usually "". At most 4 Chinese characters, only when the mark alone would be unclear.
 - step: only when several things can be done now in a fixed order. Mark each one and number them 1, 2, 3... To move or use A on B, mark A as one step and B as the next. Stop at the point where the result is uncertain, and tell the player to ask again there. Otherwise leave step out.
-- The small orange block crab in a corner of the screenshot is this tool's own sign, not part of the game. Never mark or mention it.
+- The small, translucent orange block crab at the edge of the screenshot is this tool's own sign, not part of the game. Never mark or mention it.
 - Mark only what you can actually see. If you are not sure what to do, say so in hint and return no marks. Never invent a location.
 - When the player asks a question, answer it in hint, at most 80 characters, and explain only as much as was asked. Do not repeat the question. A spoken question comes from speech recognition: names, above all English ones, may be garbled into similar sounds. Work out what was meant from the game and the screen.
 - notes: your own memory of this game; you will not see earlier screenshots again. Rewrite it in full each time, in Simplified Chinese, at most 300 characters: what helps later and is not always on the screen, such as character, build, cards or gear owned, quest, clues found, plan. Keep what still holds, drop what is out of date, and start over when a new run or save has begun. Only facts you have seen, never guesses.
