@@ -68,14 +68,14 @@ const EYES = [[5, 2, 1, 2], [12, 2, 1, 2]];
 const LEGS = [4, 6, 11, 13];
 
 const Crab: FC<{ color: string; mood: Mood }> = ({ color, mood }) => {
-  const awake = mood === "listening" || mood === "thinking"; // at rest it stands still, which costs no frames
+  const awake = mood === "thinking"; // at rest it stands still, which costs no frames
   const [step, setStep] = useState(0);
   useEffect(() => {
     if (!awake) return;
     const timer = setInterval(() => setStep((n) => n + 1), 180);
     return () => clearInterval(timer);
   }, [awake]);
-  const blinking = awake && step % (mood === "listening" ? 5 : 16) === 4;
+  const blinking = awake && step % 16 === 4;
   const blocks = [...BODY, ...LEGS.map((x, i) => [x, 8, 1, mood === "thinking" && (step + i) % 2 ? 1 : 2])];
   const draw = ([x, y, width, height]: number[]) => <rect key={`${x},${y}`} {...{ x, y, width, height }} />;
   return (
@@ -117,7 +117,7 @@ const Caption: FC<{ text: string }> = ({ text }) => {
   );
 };
 
-type Mood = "resting" | "listening" | "thinking" | "failed";
+type Mood = "resting" | "thinking" | "failed";
 
 /** The crab has one fixed place at the edge of the screen. What it has to say stands next to it,
  * or below it at the top centre, so that the crab itself never moves. */
@@ -190,9 +190,9 @@ export const Overlay: FC = () => {
   }, []);
   const word = useMemo(() => `${WORDS[Math.floor(Math.random() * WORDS.length)]}…`, [run]);
   const atRest = inGame && !!settings?.crab_idle;
-  const busy = phase === "listening" || phase === "thinking" || phase === "showing" || phase === "error";
-  const mood: Mood = phase === "listening" || phase === "thinking" ? phase : phase === "error" ? "failed" : "resting";
-  const says = phase === "thinking" ? word : phase === "error" ? hint : phase === "listening" ? hint || word : "";
+  const busy = phase === "thinking" || phase === "showing" || phase === "error";
+  const mood: Mood = phase === "thinking" ? phase : phase === "error" ? "failed" : "resting";
+  const says = phase === "thinking" ? word : phase === "error" ? hint : "";
   const caption = hint && !hintRead && (phase === "thinking" || phase === "showing");
   // gamescope only takes a screenshot when a new frame arrives, and a still menu never sends
   // any. One faint blinking pixel does.

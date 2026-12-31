@@ -13,7 +13,6 @@ export interface Settings {
   model: string;
   effort: string;
   hotkey: string;
-  voice_key: string;
   crab: string; // where it lives, such as "top-center"
   crab_idle: boolean;
   interval: number;
@@ -28,7 +27,7 @@ interface Look { changed?: boolean; settled?: boolean; error?: string }
 /** x1, y1, x2, y2 as fractions of the screen */
 export type Area = [number, number, number, number];
 export interface State {
-  phase: "idle" | "listening" | "capturing" | "thinking" | "showing" | "error";
+  phase: "idle" | "capturing" | "thinking" | "showing" | "error";
   hint: string;
   lastHint: string; // stays readable in the quick access menu
   hintRead: boolean; // the hint has slid across the screen
@@ -42,13 +41,9 @@ export interface State {
 
 const getSettings = callable<[], Settings>("get_settings");
 const setSetting = callable<[key: string, value: unknown], Settings>("set_setting");
-const analyze = callable<[game: string, question: string, auto: boolean, run: number, spoken: boolean], Answer>("analyze");
+const analyze = callable<[game: string, question: string, auto: boolean, run: number], Answer>("analyze");
 const look = callable<[covered: Area[]], Look>("look");
 const cancel = callable<[run: number], void>("cancel");
-export interface VoiceStatus { installed: boolean; installing?: boolean; error?: string }
-export const voiceStatus = callable<[], VoiceStatus>("voice_status");
-export const installVoice = callable<[], VoiceStatus>("install_voice");
-export const removeVoice = callable<[], VoiceStatus>("remove_voice");
 export const getNotes = callable<[game: string], string>("get_notes");
 export const clearNotes = callable<[game: string], string>("clear_notes");
 const warmUp = callable<[game: string], Answer>("warm_up");
@@ -79,7 +74,6 @@ export class Guide {
     addEventListener("captured", this.onCaptured);
     addEventListener("partial", this.onPartial);
     addEventListener("button", this.onButton);
-    addEventListener("voice", this.onVoice);
     getSettings().then((settings) => this.set({ settings })).catch(console.error);
   }
 
@@ -90,7 +84,6 @@ export class Guide {
     removeEventListener("captured", this.onCaptured);
     removeEventListener("partial", this.onPartial);
     removeEventListener("button", this.onButton);
-    removeEventListener("voice", this.onVoice);
     this.listeners.clear();
   }
 
@@ -118,26 +111,6 @@ export class Guide {
     else if (this.state.phase !== "idle") this.dismiss();
   };
 
-  private onVoice = (step: "listening" | "recognizing" | "question" | "nothing" | "error", text: string) => {
-    if (step === "listening") {
-      clearTimeout(this.hideTimer);
-      if (this.asking) cancel(this.run).catch(console.error); // the new question matters more
-      this.run++;
-      this.autoAnswer = false;
-      const key = this.state.settings?.voice_key ?? "";
-      this.set({ phase: "listening", hint: `正在听，松开 ${key} 结束`, marks: [] });
-    } else if (step === "recognizing") this.set({ phase: "listening", hint: "" });
-    else if (step === "question") this.askSpoken(text).catch(console.error);
-    else if (step === "nothing") this.show("error", "没有听清，请按住再说一次", [], undefined, 3);
-    else this.show("error", text, [], undefined, 6);
-  };
-
-  private async askSpoken(text: string) {
-    const run = this.run;
-    for (let i = 0; this.asking && i < 50; i++) await sleep(100); // the cancelled question is still ending
-    if (run === this.run) await this.ask(text, false, false, true);
-  }
-
   async save<K extends keyof Settings>(key: K, value: Settings[K]) {
     this.set({ settings: await setSetting(key, value) });
   }
@@ -156,7 +129,7 @@ export class Guide {
   };
 
   /** `again`: this repeats a question whose screen changed; it is not repeated a second time. */
-  ask = async (question = "", auto = false, again = false, spoken = false): Promise<void> => {
+  ask = async (question = "", auto = false, again = false): Promise<void> => {
     if (this.asking) return;
     this.asking = true;
     this.lastAsked = Date.now();
@@ -169,7 +142,7 @@ export class Guide {
     this.screen = "same" as Screen; // changes while we wait
     let answer: Answer;
     try {
-      const answering = analyze(currentGame(), question, auto, run, spoken);
+      const answering = analyze(currentGame(), question, auto, run);
       this.watchScreen(run, !again).catch(console.error);
       answer = await answering;
     } catch (e) {
@@ -186,7 +159,7 @@ export class Guide {
     }
     if (answer.cancelled || this.screen === "replaced") {
       if (auto) return this.dismiss(); // the auto loop looks again when it is due
-      return this.ask(question, false, true, spoken);
+      return this.ask(question, false, true);
     }
     // While everything moves, the words still help but the marks would point at the wrong place.
     const marks = this.screen === "moving" ? [] : answer.marks ?? [];
