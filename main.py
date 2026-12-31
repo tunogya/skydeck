@@ -30,15 +30,16 @@ DEFAULTS = {
     "effort": "low",
     "hotkey": "R5",
     "voice_key": "L4",
-    "duration": 12,
     "interval": 30,
+    "crab": "bottom-left",
+    "crab_idle": True,
     "goals": {},
 }
 
 SYSTEM_PROMPT = """You are a game coach. Each message has a screenshot of the player's screen; your answer is drawn on top of the game.
 
 Reply with one JSON object and nothing else:
-{"hint": string, "marks": [{"type": "circle"|"box"|"arrow", "label": string, "x1": int, "y1": int, "x2": int, "y2": int, "step": int}], "notes": string}
+{"hint": string, "marks": [{"type": "circle"|"box", "label": string, "x1": int, "y1": int, "x2": int, "y2": int, "step": int}], "notes": string}
 Write the keys in that order: the player sees the answer while you write it.
 
 - First work out what kind of moment this is (a fight, a choice between options, finding the way, a puzzle, a menu) and what the player needs from it.
@@ -47,9 +48,10 @@ Write the keys in that order: the player sees the answer while you write it.
 - When numbers matter (health, cost, damage, resources), read them from the screen, and check that the plan is affordable. Give only the one result that matters most.
 - Trust text and numbers on the screen over your memory of the game, which may be out of date. If something important is unreadable or hidden, say so briefly.
 - When the player is in real danger, look for unused items, consumables or abilities on the screen and suggest them.
-- marks: 0 to 8 items, as few as will do, that point at things visible in this screenshot. Coordinates are absolute pixels in the screenshot, origin top left. For circle and box, (x1,y1)-(x2,y2) is the bounding box of the thing. For arrow, it runs from (x1,y1) to (x2,y2), with the tip at the second point.
+- marks: 0 to 8 items, as few as will do, that point at things visible in this screenshot. Coordinates are absolute pixels in the screenshot, origin top left. (x1,y1)-(x2,y2) is the bounding box of the thing. To show a way to go, mark the exit, door or path itself.
 - label: usually "". At most 4 Chinese characters, only when the mark alone would be unclear.
-- step: only when several things can be done now in a fixed order. Mark each one and number them 1, 2, 3... Stop at the point where the result is uncertain, and tell the player to ask again there. Otherwise leave step out.
+- step: only when several things can be done now in a fixed order. Mark each one and number them 1, 2, 3... To move or use A on B, mark A as one step and B as the next. Stop at the point where the result is uncertain, and tell the player to ask again there. Otherwise leave step out.
+- The small orange block crab in a corner of the screenshot is this tool's own sign, not part of the game. Never mark or mention it.
 - Mark only what you can actually see. If you are not sure what to do, say so in hint and return no marks. Never invent a location.
 - When the player asks a question, answer it in hint, at most 80 characters, and explain only as much as was asked. Do not repeat the question. A spoken question comes from speech recognition: names, above all English ones, may be garbled into similar sounds. Work out what was meant from the game and the screen.
 - notes: your own memory of this game; you will not see earlier screenshots again. Rewrite it in full each time, in Simplified Chinese, at most 300 characters: what helps later and is not always on the screen, such as character, build, cards or gear owned, quest, clues found, plan. Keep what still holds, drop what is out of date, and start over when a new run or save has begun. Only facts you have seen, never guesses.
@@ -186,10 +188,9 @@ def clean_mark(m, width, height):
         y1, y2 = (min(max(float(m[k]) / height, 0), 1) for k in ("y1", "y2"))
     except (KeyError, TypeError, ValueError):
         return None
-    if kind not in ("circle", "box", "arrow"):
+    if kind not in ("circle", "box"):
         return None
-    if kind != "arrow":
-        x1, x2, y1, y2 = min(x1, x2), max(x1, x2), min(y1, y2), max(y1, y2)
+    x1, x2, y1, y2 = min(x1, x2), max(x1, x2), min(y1, y2), max(y1, y2)
     if abs(x2 - x1) < 0.002 and abs(y2 - y1) < 0.002:
         return None
     mark = {"type": kind, "label": str(m.get("label") or "")[:16], "x1": x1, "y1": y1, "x2": x2, "y2": y2}

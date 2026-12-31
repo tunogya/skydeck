@@ -37,9 +37,9 @@ class Unit(unittest.TestCase):
                               '{"type":"star","x1":1,"y1":1,"x2":9,"y2":9},{"type":"box","x1":5}, 3]}\n```', 1280, 800)
         self.assertEqual(r["marks"], [{"type": "circle", "label": "门", "x1": .25, "y1": .5, "x2": .5, "y2": 1}])
 
-    def test_arrow_keeps_direction(self):
-        m = main.parse_answer('{"hint":"","marks":[{"type":"arrow","x1":800,"y1":800,"x2":0,"y2":0}]}', 1600, 800)["marks"][0]
-        self.assertEqual((m["x1"], m["y1"], m["x2"], m["y2"]), (.5, 1, 0, 0))
+    def test_corners_in_any_order(self):
+        m = main.parse_answer('{"hint":"","marks":[{"type":"box","x1":800,"y1":800,"x2":0,"y2":0}]}', 1600, 800)["marks"][0]
+        self.assertEqual((m["x1"], m["y1"], m["x2"], m["y2"]), (0, 0, .5, 1))
 
     def test_bad_answers(self):
         for bad in ("no", "{}", "{oops}", '{"hint":"","marks":[]}'):
@@ -205,10 +205,10 @@ class Unit(unittest.TestCase):
     def test_settings(self):
         async def go():
             p = main.Plugin(); p.settings = dict(main.DEFAULTS)
-            await p.set_setting("model", "evil"); await p.set_setting("effort", "evil"); await p.set_setting("x", 1); await p.set_setting("duration", 20)
+            await p.set_setting("model", "evil"); await p.set_setting("effort", "evil"); await p.set_setting("x", 1); await p.set_setting("interval", 20)
             return p._load()
         got = asyncio.run(go())
-        self.assertEqual((got["duration"], got["model"], got["effort"], "x" in got), (20, main.MODELS[0], "low", False))
+        self.assertEqual((got["interval"], got["model"], got["effort"], "x" in got), (20, main.MODELS[0], "low", False))
 
 
 @unittest.skipUnless(os.environ.get("LIVE"), "set LIVE=1 to ask the real Claude (uses your plan)")

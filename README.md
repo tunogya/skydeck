@@ -1,9 +1,10 @@
 # Skydeck（Decky 插件）
 
-让 Claude 看一眼当前游戏画面，把提示文字、圆圈、方框和箭头画在游戏上。
+让 Claude 看一眼当前游戏画面，把提示文字、圆圈和方框画在游戏上。
 
 - **长按 R5**：分析当前画面；**短按 R5**：关闭提示（可换成 L4/L5/R4）
-- 需要按顺序操作时，会在画面上标出 1、2、3，提示保留到你短按 R5（最多两分钟）
+- 小螃蟹待在屏幕一角，走路时表示 Claude 正在想；位置和是否常驻可以设置
+- 提示文字像字幕一样从右向左滑过一次；圈注和 1、2、3 的顺序编号留在画面上，短按 R5 关闭（最多两分钟）；没有编号的圈注在换画面后自动消失
 - 思考强度可调：反应快选「快速」，要算数或规划选「仔细」
 - 边想边显示：先出文字，再补圈注；分析途中画面换了，会作废并重新看一次
 - **自动指导**：在本机比对画面，变化并停稳后才问 Claude，两次之间至少隔设定的秒数
@@ -18,3 +19,5 @@
 开发：`npm install --legacy-peer-deps`，`npm test`（`LIVE=1` 会真正调用 Claude），`./package.sh` 打包到 `out/`。
 
 语音识别使用 [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)（Apache-2.0）和 [SenseVoice](https://github.com/FunAudioLLM/SenseVoice) 模型（[模型许可](https://github.com/modelscope/FunASR/blob/main/MODEL_LICENSE)），由用户自行下载，不包含在本仓库和安装包里。
+
+Skydeck 是个人项目，与 Anthropic、Valve 及各游戏厂商无关。Claude 和小螃蟹形象归 Anthropic 所有。

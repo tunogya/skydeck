@@ -15,6 +15,12 @@ const EFFORTS = [
   { data: "medium", label: "仔细" },
   { data: "high", label: "深入（最慢）" },
 ];
+const CORNERS = [
+  { data: "bottom-left", label: "左下角" },
+  { data: "bottom-right", label: "右下角" },
+  { data: "top-left", label: "左上角" },
+  { data: "top-right", label: "右上角" },
+];
 const keys = (verb: string) =>
   [...["L4", "L5", "R4", "R5"].map((b) => ({ data: b, label: `${verb} ${b}` })), { data: "none", label: "关闭" }];
 
@@ -60,12 +66,12 @@ const VoicePanel: FC = () => {
 };
 
 const Panel: FC = () => {
-  const { settings, auto, hint, seconds } = useGuide();
+  const { settings, auto, lastHint, seconds } = useGuide();
   const [question, setQuestion] = useState("");
   const game = currentGame();
   const [goal, setGoal] = useState<string>();
   const [notes, setNotes] = useState("");
-  useEffect(() => { getNotes(game).then(setNotes).catch(console.error); }, [game, hint]);
+  useEffect(() => { getNotes(game).then(setNotes).catch(console.error); }, [game, lastHint]);
   if (!settings) return <PanelSection title="正在加载…" />;
 
   return <>
@@ -78,7 +84,7 @@ const Panel: FC = () => {
         <TextField label="问一个问题" value={question} onChange={(e) => setQuestion(e.target.value)} />
         <ButtonItem layout="below" disabled={!question.trim()} onClick={() => guide.askFromMenu(question)}>提问</ButtonItem>
       </PanelSectionRow>
-      {hint && <PanelSectionRow>{hint}{seconds ? `（${seconds} 秒）` : ""}</PanelSectionRow>}
+      {lastHint && <PanelSectionRow>{lastHint}{seconds ? `（${seconds} 秒）` : ""}</PanelSectionRow>}
       <PanelSectionRow>
         <ToggleField label="自动指导" description="画面变化并停稳后自动分析，会持续消耗 Claude 用量"
           checked={auto} disabled={!game} onChange={guide.setAuto} />
@@ -105,16 +111,20 @@ const Panel: FC = () => {
           onChange={(o) => guide.save("hotkey", o.data)} />
       </PanelSectionRow>
       <PanelSectionRow>
+        <DropdownItem label="小螃蟹的位置" rgOptions={CORNERS} selectedOption={settings.crab}
+          onChange={(o) => guide.save("crab", o.data)} />
+      </PanelSectionRow>
+      <PanelSectionRow>
+        <ToggleField label="一直显示小螃蟹" description="关闭后只在工作时出现。常驻可能略微增加耗电"
+          checked={settings.crab_idle} onChange={(on) => guide.save("crab_idle", on)} />
+      </PanelSectionRow>
+      <PanelSectionRow>
         <DropdownItem label="模型" rgOptions={MODELS} selectedOption={settings.model}
           onChange={(o) => guide.save("model", o.data)} />
       </PanelSectionRow>
       <PanelSectionRow>
         <DropdownItem label="思考强度" description="需要算数或规划时调高，会更慢、更耗用量" rgOptions={EFFORTS} selectedOption={settings.effort}
           onChange={(o) => guide.save("effort", o.data)} />
-      </PanelSectionRow>
-      <PanelSectionRow>
-        <SliderField label="提示显示时间" value={settings.duration} min={4} max={40} step={2} showValue valueSuffix=" 秒"
-          onChange={(v) => guide.save("duration", v)} />
       </PanelSectionRow>
       <PanelSectionRow>
         <SliderField label="自动指导间隔" description="两次自动分析之间至少隔这么久" value={settings.interval} min={10} max={120} step={10} showValue valueSuffix=" 秒"
