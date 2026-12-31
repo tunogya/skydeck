@@ -91,9 +91,9 @@ const Words: FC<{ star: string; pulsing?: boolean; color?: string; top?: boolean
     </div>
   );
 
-const Thinking: FC = () => {
+const Thinking: FC<{ text?: string }> = ({ text }) => {
   const [word] = useState(() => WORDS[Math.floor(Math.random() * WORDS.length)]);
-  return <Words star={ORANGE} color={ORANGE} pulsing>{word}…</Words>;
+  return <Words star={ORANGE} color={ORANGE} pulsing>{text || `${word}…`}</Words>;
 };
 
 const Label: FC<{ x: number; y: number; text: string }> = ({ x, y, text }) => (
@@ -161,8 +161,8 @@ export const Overlay: FC = () => {
       <KeepComposited />
       {looking && <Tick />}
       {marks.map((mark, i) => <Shape key={i} mark={mark} />)}
-      {phase === "thinking" && !hint && <Thinking />}
-      {hint && <Words star={phase === "error" ? RED : ORANGE} pulsing={phase === "thinking"} top={low > high}>{hint}</Words>}
+      {(phase === "listening" || (phase === "thinking" && !hint)) && <Thinking text={hint} />}
+      {hint && phase !== "listening" && <Words star={phase === "error" ? RED : ORANGE} pulsing={phase === "thinking"} top={low > high}>{hint}</Words>}
     </div>
   );
 };

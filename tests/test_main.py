@@ -1,4 +1,4 @@
-import asyncio, json, os, sys, tempfile, types, unittest
+import asyncio, json, os, sys, tempfile, threading, time, types, unittest
 
 TMP = tempfile.mkdtemp()
 events = []
@@ -137,6 +137,70 @@ class Unit(unittest.TestCase):
     def test_buttons(self):
         r = bytearray(64); r[10] = 1
         self.assertTrue(main.Buttons.pressed(r, "R5")); self.assertFalse(main.Buttons.pressed(r, "L5"))
+
+    def test_talk_button(self):
+        """Down and up are reported once each, next to the other button's hold and tap."""
+        r, w = os.pipe()
+        os.set_blocking(r, False)
+        got = []
+        b = main.Buttons(lambda: "R5", lambda kind: got.append(kind), lambda: "L4", lambda down: got.append(down))
+
+        def report(l4):
+            data = bytearray(64); data[0], data[2], data[13] = 1, 9, 2 if l4 else 0
+            os.write(w, data)
+        thread = threading.Thread(target=b.watch, args=([r],)); thread.start()
+        for down in (False, True, True, False, False):
+            report(down); time.sleep(.12)
+        b.stopping.set(); thread.join()
+        os.close(r); os.close(w)
+        self.assertEqual(got, [True, False])
+
+    def test_one_job_per_button(self):
+        async def go():
+            p = main.Plugin(); p.settings = dict(main.DEFAULTS)
+            first = await p.set_setting("hotkey", "L4")
+            second = await p.set_setting("voice_key", "L4")
+            return [(s["hotkey"], s["voice_key"]) for s in (first, second)]
+        self.assertEqual(asyncio.run(go()), [("L4", "none"), ("none", "L4")])
+
+    def test_voice(self):
+        """Recorder and recognizer are stand-ins; the rest is real."""
+        def script(path, body):
+            with open(path, "w") as f:
+                f.write(f"#!{sys.executable}\n{body}")
+            os.chmod(path, 0o755)
+        folder = tempfile.mkdtemp()
+        loud, quiet = folder + "/loud", folder + "/quiet"
+        for path, sample in ((loud, 2000), (quiet, 1)):
+            script(path, f"import sys, time, array\nsys.stdout.buffer.write(array.array('h', [{sample}] * 16000).tobytes())\nsys.stdout.flush()\ntime.sleep(60)")
+
+        async def go():
+            p = main.Plugin(); await p._main()
+            v = p.voice
+            p._on_talk(True)  # not installed: nothing may happen
+            os.makedirs(v.folder)
+            script(v.folder + "/sherpa-onnx-offline", "import sys, wave\nw = wave.open(sys.argv[-1])\nprint('noise')\nprint('{\"text\": \"%d 帧\"}' % w.getnframes())")
+            try:
+                for recorder in (loud, quiet):
+                    v.RECORDERS = ((recorder,),)
+                    await p._talk(True); await asyncio.sleep(.4); await p._talk(False)
+                v.RECORDERS = ((loud,),)
+                await p._talk(True); await p._talk(True)  # a lost release must not leave two recorders
+                p._time_up(p.talk - 1)
+                self.assertIsNotNone(v.recorder)
+                p._time_up(p.talk); await asyncio.sleep(.5)
+                self.assertIsNone(v.recorder)
+                await p._talk(False)  # letting go after the time limit does nothing
+                self.assertEqual(os.listdir(main.scratch_dir("voice")), [])
+                self.assertEqual(await v.recognize(bytes(100)), "")
+            finally:
+                await p._unload(); v.remove()
+        start = len(events)
+        asyncio.run(go())
+        got = [e[1:] for e in events[start:] if e[0] == "voice"]
+        self.assertEqual(got[:3], [("listening", ""), ("recognizing", ""), ("question", "16000 帧")])
+        self.assertEqual([e[0] for e in got[3:6]], ["listening", "recognizing", "error"])
+        self.assertEqual([e[0] for e in got[6:8]], ["listening", "listening"])
 
     def test_settings(self):
         async def go():
