@@ -48,6 +48,42 @@ const inkAreas = (root: HTMLElement | null): Area[] => {
   });
 };
 
+// While Claude thinks: a pulsing star and a word from nowhere, straight on the picture.
+const ORANGE = "#ff8a5c";
+const WORDS = [
+  "Blorptating", "Quibblifying", "Zorbulating", "Snorfluxing", "Glimmerfuzzing", "Wobbulating",
+  "Fnordling", "Skronkifying", "Plinkerating", "Vexulating", "Gribbleweaving", "Thrumbling",
+  "Xylofizzing", "Murmurgating", "Splorping", "Quantumbling", "Dribblecasting", "Zibberating",
+  "Froobulating", "Krangling", "Nebuloodling", "Whiffleplexing", "Moogulating", "Squonking",
+];
+const PULSE = [0.25, 0.45, 0.65, 0.85, 1, 0.85, 0.65, 0.45]; // size of the star, frame by frame
+
+const Thinking: FC = () => {
+  const [word] = useState(() => WORDS[Math.floor(Math.random() * WORDS.length)]);
+  const [frame, setFrame] = useState(0);
+  useEffect(() => {
+    const timer = setInterval(() => setFrame((f) => (f + 1) % PULSE.length), 120);
+    return () => clearInterval(timer);
+  }, []);
+  const rays = [0, 60, 120].map((turn) => (
+    <line key={turn} x1={-10 * PULSE[frame]} x2={10 * PULSE[frame]} y1="0" y2="0" transform={`rotate(${turn + 30})`} />
+  ));
+  // No box behind it, so a dark outline keeps it readable on bright pictures.
+  return (
+    <div className={INK} style={{
+      position: "absolute", left: "50%", bottom: 56, transform: "translateX(-50%)", display: "flex", alignItems: "center",
+      gap: 10, color: ORANGE, fontSize: 22, fontWeight: 600, lineHeight: "30px", whiteSpace: "nowrap",
+      WebkitTextStroke: "4px rgba(20,12,8,.85)", paintOrder: "stroke fill",
+    }}>
+      <svg width="28" height="28" viewBox="-14 -14 28 28" strokeLinecap="round">
+        <g stroke="rgba(20,12,8,.85)" strokeWidth="7">{rays}</g>
+        <g stroke={ORANGE} strokeWidth="3.4">{rays}</g>
+      </svg>
+      {word}…
+    </div>
+  );
+};
+
 const Label: FC<{ x: number; y: number; text: string }> = ({ x, y, text }) => (
   <div className={INK} style={{
     position: "absolute", left: pct(clamp(x, 0.07, 0.93)), top: pct(clamp(y, 0.01, 0.93)),
@@ -105,7 +141,6 @@ export const Overlay: FC = () => {
   // Nothing may cover the screenshot, but gamescope only takes one when a new frame
   // arrives, and a still menu never sends any. One faint blinking pixel does.
   if (phase === "capturing") return <Tick />;
-  const text = hint || (phase === "thinking" ? "Claude 正在看画面…" : "");
   // Keep the hint away from what it points at.
   const low = marks.filter((m) => Math.max(m.y1, m.y2) > 0.78).length;
   const high = marks.filter((m) => Math.min(m.y1, m.y2) < 0.2).length;
@@ -114,13 +149,14 @@ export const Overlay: FC = () => {
       <KeepComposited />
       {looking && <Tick />}
       {marks.map((mark, i) => <Shape key={i} mark={mark} />)}
-      {text && <div className={INK} style={{
+      {phase === "thinking" && !hint && <Thinking />}
+      {hint && <div className={INK} style={{
         position: "absolute", left: "50%", transform: "translateX(-50%)", maxWidth: "76%",
         ...(low > high ? { top: 28 } : { bottom: 56 }),
         padding: "10px 18px", borderRadius: 12, background: "rgba(12,14,18,.88)",
         borderLeft: `5px solid ${phase === "error" ? "#ff6b6b" : COLOR}`,
         color: "#fff", fontSize: 20, lineHeight: "28px", fontWeight: 500,
-      }}>{text}</div>}
+      }}>{hint}</div>}
     </div>
   );
 };
