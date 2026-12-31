@@ -16,6 +16,7 @@ const EFFORTS = [
   { data: "high", label: "深入（最慢）" },
 ];
 const PLACES = [
+  { data: "top-center", label: "顶部居中" },
   { data: "middle-left", label: "左侧中间" },
   { data: "bottom-left", label: "左下角" },
   { data: "bottom-right", label: "右下角" },

@@ -118,15 +118,19 @@ const Caption: FC<{ text: string }> = ({ text }) => {
 
 type Mood = "resting" | "listening" | "thinking" | "failed";
 
-/** The crab has one fixed place at the edge of the screen. What it has to say stands next to it. */
+/** The crab has one fixed place at the edge of the screen. What it has to say stands next to it,
+ * or below it at the top centre, so that the crab itself never moves. */
 const Mascot: FC<{ place: string; mood: Mood; text: string }> = ({ place, mood, text }) => {
   const right = place.endsWith("right");
+  const centre = place === "top-center";
+  const horizontal = centre ? { left: "50%", transform: "translateX(-50%)", width: "max-content" }
+    : right ? { right: 20 } : { left: 20 };
   const vertical = place.startsWith("middle") ? { top: "50%", transform: "translateY(-50%)" }
-    : place.startsWith("top") ? { top: 20 } : { bottom: 20 };
+    : centre ? { top: 8 } : place.startsWith("top") ? { top: 20 } : { bottom: 20 };
   return (
     <div className={INK} style={{
-      position: "absolute", [right ? "right" : "left"]: 20, ...vertical,
-      display: "flex", flexDirection: right ? "row-reverse" : "row", alignItems: "center", gap: 10, maxWidth: "76%",
+      position: "absolute", ...horizontal, ...vertical,
+      display: "flex", flexDirection: centre ? "column" : right ? "row-reverse" : "row", alignItems: "center", gap: centre ? 2 : 10, maxWidth: "76%",
       color: mood === "failed" ? "#fff" : ORANGE, fontSize: 22, fontWeight: 600, lineHeight: "30px", ...OUTLINE,
     }}>
       <Crab color={mood === "failed" ? RED : CLAUDE} mood={mood} />
@@ -199,7 +203,7 @@ export const Overlay: FC = () => {
       <KeepComposited />
       {tick && <Tick />}
       {marks.map((mark, i) => <Shape key={i} mark={mark} />)}
-      <Mascot place={settings?.crab ?? "middle-left"} mood={mood} text={says} />
+      <Mascot place={settings?.crab ?? "top-center"} mood={mood} text={says} />
       {caption && <Caption key={run} text={hint} />}
     </div>
   );

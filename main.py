@@ -31,7 +31,7 @@ DEFAULTS = {
     "hotkey": "R5",
     "voice_key": "L4",
     "interval": 30,
-    "crab": "middle-left",
+    "crab": "top-center",
     "crab_idle": True,
     "goals": {},
 }
