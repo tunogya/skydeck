@@ -91,11 +91,9 @@ const Words: FC<{ star: string; pulsing?: boolean; color?: string; top?: boolean
     </div>
   );
 
-const Spoken: FC<{ text: string }> = ({ text }) => <div style={{ fontSize: 16, lineHeight: "22px", color: "#d8d2cc" }}>{text}</div>;
-
-const Thinking: FC<{ text?: string; spoken?: string }> = ({ text, spoken }) => {
+const Thinking: FC<{ text?: string }> = ({ text }) => {
   const [word] = useState(() => WORDS[Math.floor(Math.random() * WORDS.length)]);
-  return <Words star={ORANGE} color={ORANGE} pulsing>{text || `${word}…`}{spoken && <Spoken text={spoken} />}</Words>;
+  return <Words star={ORANGE} color={ORANGE} pulsing>{text || `${word}…`}</Words>;
 };
 
 const Label: FC<{ x: number; y: number; text: string }> = ({ x, y, text }) => (
@@ -145,7 +143,7 @@ const Shape: FC<{ mark: Mark }> = ({ mark: { type, label, x1, y1, x2, y2, step }
 };
 
 export const Overlay: FC = () => {
-  const { phase, hint, spoken, marks, looking } = useGuide();
+  const { phase, hint, marks, looking } = useGuide();
   const root = useRef<HTMLDivElement>(null);
   useEffect(() => {
     guide.inkAreas = () => inkAreas(root.current);
@@ -163,10 +161,8 @@ export const Overlay: FC = () => {
       <KeepComposited />
       {looking && <Tick />}
       {marks.map((mark, i) => <Shape key={i} mark={mark} />)}
-      {(phase === "listening" || (phase === "thinking" && !hint)) && <Thinking text={hint} spoken={spoken} />}
-      {hint && phase !== "listening" && <Words star={phase === "error" ? RED : ORANGE} pulsing={phase === "thinking"} top={low > high}>
-        {hint}{spoken && <Spoken text={spoken} />}
-      </Words>}
+      {(phase === "listening" || (phase === "thinking" && !hint)) && <Thinking text={hint} />}
+      {hint && phase !== "listening" && <Words star={phase === "error" ? RED : ORANGE} pulsing={phase === "thinking"} top={low > high}>{hint}</Words>}
     </div>
   );
 };

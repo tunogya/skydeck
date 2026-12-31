@@ -29,7 +29,6 @@ export type Area = [number, number, number, number];
 export interface State {
   phase: "idle" | "listening" | "capturing" | "thinking" | "showing" | "error";
   hint: string;
-  spoken: string; // the question as it was understood
   marks: Mark[];
   seconds?: number;
   auto: boolean;
@@ -58,7 +57,7 @@ const MOVING_MS = 8000; // when the picture never settles, ask anyway after this
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export class Guide {
-  state: State = { phase: "idle", hint: "", spoken: "", marks: [], auto: false, looking: false };
+  state: State = { phase: "idle", hint: "", marks: [], auto: false, looking: false };
   private listeners = new Set<() => void>();
   private hideTimer?: ReturnType<typeof setTimeout>;
   private autoTimer?: ReturnType<typeof setTimeout>;
@@ -122,7 +121,7 @@ export class Guide {
       this.run++;
       this.autoAnswer = false;
       const key = this.state.settings?.voice_key ?? "";
-      this.set({ phase: "listening", hint: `正在听，松开 ${key} 结束`, spoken: "", marks: [] });
+      this.set({ phase: "listening", hint: `正在听，松开 ${key} 结束`, marks: [] });
     } else if (step === "recognizing") this.set({ phase: "listening", hint: "" });
     else if (step === "question") this.askSpoken(text).catch(console.error);
     else if (step === "nothing") this.show("error", "没有听清，请按住再说一次", [], undefined, 3);
@@ -142,7 +141,7 @@ export class Guide {
   dismiss = () => {
     this.run++;
     clearTimeout(this.hideTimer);
-    this.set({ phase: "idle", hint: "", spoken: "", marks: [] });
+    this.set({ phase: "idle", hint: "", marks: [] });
   };
 
   /** From the quick access menu: get the menu off the screen first. */
@@ -161,7 +160,7 @@ export class Guide {
     const run = ++this.run;
     // Our own drawing must be gone before the screenshot is taken.
     const wasVisible = this.state.phase !== "idle";
-    this.set({ phase: "capturing", hint: "", spoken: spoken ? question : "", marks: [] });
+    this.set({ phase: "capturing", hint: "", marks: [] });
     if (wasVisible) await sleep(200);
     this.screen = "same" as Screen; // changes while we wait
     let answer: Answer;
@@ -221,7 +220,7 @@ export class Guide {
 
   show(phase: "showing" | "error", hint: string, marks: Mark[], seconds?: number, duration = this.state.settings?.duration ?? 12) {
     clearTimeout(this.hideTimer);
-    this.set({ phase, hint, marks, seconds, ...(phase === "error" ? { spoken: "" } : {}) });
+    this.set({ phase, hint, marks, seconds });
     this.hideTimer = setTimeout(this.dismiss, duration * 1000);
   }
 
