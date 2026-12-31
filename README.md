@@ -18,3 +18,5 @@
 开发：`npm install --legacy-peer-deps`，`npm test`（`LIVE=1` 会真正调用 Claude），`./package.sh` 打包到 `out/`。
 
 语音识别使用 [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)（Apache-2.0）和 [SenseVoice](https://github.com/FunAudioLLM/SenseVoice) 模型（[模型许可](https://github.com/modelscope/FunASR/blob/main/MODEL_LICENSE)），由用户自行下载，不包含在本仓库和安装包里。
+
+Skydeck 是个人项目，与 Anthropic、Valve 及各游戏厂商无关。Claude 和小螃蟹形象归 Anthropic 所有。

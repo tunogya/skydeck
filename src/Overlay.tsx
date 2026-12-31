@@ -48,7 +48,7 @@ const inkAreas = (root: HTMLElement | null): Area[] => {
   });
 };
 
-// While Claude thinks: a pulsing star and a word from nowhere, straight on the picture.
+// While Claude thinks: a walking crab and a word from nowhere, straight on the picture.
 const ORANGE = "#ff8a5c";
 const WORDS = [
   "Blorptating", "Quibblifying", "Zorbulating", "Snorfluxing", "Glimmerfuzzing", "Wobbulating",
@@ -56,37 +56,44 @@ const WORDS = [
   "Xylofizzing", "Murmurgating", "Splorping", "Quantumbling", "Dribblecasting", "Zibberating",
   "Froobulating", "Krangling", "Nebuloodling", "Whiffleplexing", "Moogulating", "Squonking",
 ];
-const PULSE = [0.25, 0.45, 0.65, 0.85, 1, 0.85, 0.65, 0.45]; // size of the star, frame by frame
 
+const CLAUDE = "#d97757";
 const RED = "#ff6b6b";
 // No box behind our words: a dark outline keeps them readable on any picture.
 const OUTLINE = { WebkitTextStroke: "4px rgba(20,12,8,.85)", paintOrder: "stroke fill" } as const;
 
-const Star: FC<{ color: string; pulsing?: boolean }> = ({ color, pulsing }) => {
-  const [frame, setFrame] = useState(0);
+// Claude Code's crab, block by block: [column, row, width, height].
+const BODY = [[3, 0, 12, 8], [1, 4, 2, 2], [15, 4, 2, 2]];
+const EYES = [[5, 2, 1, 2], [12, 2, 1, 2]];
+const LEGS = [4, 6, 11, 13];
+
+const Crab: FC<{ color: string; walking?: boolean }> = ({ color, walking }) => {
+  const [step, setStep] = useState(0);
   useEffect(() => {
-    if (!pulsing) return;
-    const timer = setInterval(() => setFrame((f) => (f + 1) % PULSE.length), 120);
+    if (!walking) return;
+    const timer = setInterval(() => setStep((n) => n + 1), 180);
     return () => clearInterval(timer);
-  }, [pulsing]);
-  const size = 10 * (pulsing ? PULSE[frame] : 0.85);
-  const rays = [30, 90, 150].map((turn) => <line key={turn} x1={-size} x2={size} y1="0" y2="0" transform={`rotate(${turn})`} />);
+  }, [walking]);
+  const blinking = step % 16 === 15;
+  const blocks = [...BODY, ...LEGS.map((x, i) => [x, 8, 1, walking && (step + i) % 2 ? 1 : 2])];
+  const draw = ([x, y, width, height]: number[]) => <rect key={`${x},${y}`} {...{ x, y, width, height }} />;
   return (
-    <svg width="28" height="28" viewBox="-14 -14 28 28" strokeLinecap="round" style={{ flexShrink: 0 }}>
-      <g stroke="rgba(20,12,8,.85)" strokeWidth="7">{rays}</g>
-      <g stroke={color} strokeWidth="3.4">{rays}</g>
+    <svg width="45" height="30" viewBox="0 -1 18 12" shapeRendering="crispEdges" style={{ flexShrink: 0 }}>
+      <g stroke="rgb(20,12,8)" strokeWidth="1.6">{blocks.map(draw)}</g>
+      <g fill={color}>{blocks.map(draw)}</g>
+      <g fill="#140c08">{(blinking ? EYES.map(([x, , w]) => [x, 3, w, 0.5]) : EYES).map(draw)}</g>
     </svg>
   );
 };
 
-const Words: FC<{ star: string; pulsing?: boolean; color?: string; children: ReactNode }> =
-  ({ star, pulsing, color = "#fff", children }) => (
+const Words: FC<{ crab: string; walking?: boolean; color?: string; children: ReactNode }> =
+  ({ crab, walking, color = "#fff", children }) => (
     <div className={INK} style={{
       position: "absolute", left: "50%", transform: "translateX(-50%)", bottom: 56,
       display: "flex", gap: 10, width: "max-content", maxWidth: "76%",
       color, fontSize: 22, fontWeight: 600, lineHeight: "30px", ...OUTLINE,
     }}>
-      <Star color={star} pulsing={pulsing} />
+      <Crab color={crab} walking={walking} />
       <div>{children}</div>
     </div>
   );
@@ -114,7 +121,7 @@ const Caption: FC<{ text: string }> = ({ text }) => {
         position: "absolute", left: "100%", whiteSpace: "nowrap", display: "flex", gap: 10, alignItems: "center",
         color: "#fff", fontSize: 26, fontWeight: 600, lineHeight: "36px", ...OUTLINE,
       }}>
-        <Star color={ORANGE} />{text}
+        <Crab color={CLAUDE} walking />{text}
       </div>
     </div>
   );
@@ -122,7 +129,7 @@ const Caption: FC<{ text: string }> = ({ text }) => {
 
 const Thinking: FC<{ text?: string }> = ({ text }) => {
   const [word] = useState(() => WORDS[Math.floor(Math.random() * WORDS.length)]);
-  return <Words star={ORANGE} color={ORANGE} pulsing>{text || `${word}…`}</Words>;
+  return <Words crab={CLAUDE} color={ORANGE} walking>{text || `${word}…`}</Words>;
 };
 
 const Label: FC<{ x: number; y: number; text: string }> = ({ x, y, text }) => (
@@ -190,7 +197,7 @@ export const Overlay: FC = () => {
       {marks.map((mark, i) => <Shape key={i} mark={mark} />)}
       {(phase === "listening" || (phase === "thinking" && !hint)) && <Thinking text={hint} />}
       {caption && <Caption key={run} text={hint} />}
-      {phase === "error" && <Words star={RED}>{hint}</Words>}
+      {phase === "error" && <Words crab={RED}>{hint}</Words>}
     </div>
   );
 };
