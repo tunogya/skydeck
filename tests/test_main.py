@@ -1,4 +1,4 @@
-import asyncio, os, sys, tempfile, types, unittest
+import asyncio, json, os, sys, tempfile, types, unittest
 
 TMP = tempfile.mkdtemp()
 events = []
@@ -26,6 +26,14 @@ class Unit(unittest.TestCase):
             with self.assertRaises(main.GuideError):
                 main.parse_answer(bad, 1280, 800)
 
+    def test_steps(self):
+        def marks(steps):
+            m = [{"type": "box", "x1": 0, "y1": 0, "x2": 9, "y2": 9, "step": s} for s in steps]
+            return main.parse_answer(json.dumps({"hint": "x", "marks": m}), 10, 10)["marks"]
+        self.assertEqual([m["step"] for m in marks(range(1, 12))], list(range(1, main.MAX_MARKS + 1)))
+        for m in marks((0, -1, "2", True, None, 1.5)):
+            self.assertNotIn("step", m)
+
     def test_changed(self):
         self.assertTrue(main.changed(None, b"aa"))
         self.assertFalse(main.changed(b"\x10\x10", b"\x11\x10"))
@@ -38,10 +46,10 @@ class Unit(unittest.TestCase):
     def test_settings(self):
         async def go():
             p = main.Plugin(); p.settings = dict(main.DEFAULTS)
-            await p.set_setting("model", "evil"); await p.set_setting("x", 1); await p.set_setting("duration", 20)
+            await p.set_setting("model", "evil"); await p.set_setting("effort", "evil"); await p.set_setting("x", 1); await p.set_setting("duration", 20)
             return p._load()
         got = asyncio.run(go())
-        self.assertEqual((got["duration"], got["model"], "x" in got), (20, main.MODELS[0], False))
+        self.assertEqual((got["duration"], got["model"], got["effort"], "x" in got), (20, main.MODELS[0], "low", False))
 
 
 @unittest.skipUnless(os.environ.get("LIVE"), "set LIVE=1 to ask the real Claude (uses your plan)")

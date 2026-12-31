@@ -10,6 +10,11 @@ const MODELS = [
   { data: "claude-sonnet-5-6", label: "Sonnet 5.6（均衡）" },
   { data: "claude-haiku-5-5", label: "Haiku 5.5（最省）" },
 ];
+const EFFORTS = [
+  { data: "low", label: "快速" },
+  { data: "medium", label: "仔细" },
+  { data: "high", label: "深入（最慢）" },
+];
 const HOTKEYS = [...["L4", "L5", "R4", "R5"].map((b) => ({ data: b, label: `长按 ${b}` })), { data: "none", label: "关闭" }];
 
 const Panel: FC = () => {
@@ -49,6 +54,10 @@ const Panel: FC = () => {
       <PanelSectionRow>
         <DropdownItem label="模型" rgOptions={MODELS} selectedOption={settings.model}
           onChange={(o) => guide.save("model", o.data)} />
+      </PanelSectionRow>
+      <PanelSectionRow>
+        <DropdownItem label="思考强度" description="需要算数或规划时调高，会更慢、更耗用量" rgOptions={EFFORTS} selectedOption={settings.effort}
+          onChange={(o) => guide.save("effort", o.data)} />
       </PanelSectionRow>
       <PanelSectionRow>
         <SliderField label="提示显示时间" value={settings.duration} min={4} max={40} step={2} showValue valueSuffix=" 秒"
