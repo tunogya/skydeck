@@ -1,6 +1,6 @@
 import * as DeckyUI from "@decky/ui";
-import { FC, useEffect, useState } from "react";
-import { Mark, useGuide } from "./guide";
+import { FC, useEffect, useRef, useState } from "react";
+import { Area, guide, Mark, useGuide } from "./guide";
 
 // Steam's own hook that keeps its UI layer composited over the running game.
 // "Notification" is the level toasts use: visible, but the game keeps the input.
@@ -36,8 +36,20 @@ const EDGE = "rgba(0,0,0,.75)";
 const pct = (v: number) => `${v * 100}%`;
 const clamp = (v: number, lo: number, hi: number) => Math.min(Math.max(v, lo), hi);
 
+// Everything we draw carries this class, so that changes underneath it are not mistaken for the game's.
+const INK = "skydeck-ink";
+const inkAreas = (root: HTMLElement | null): Area[] => {
+  const all = root?.getBoundingClientRect();
+  if (!root || !all?.width || !all.height) return [];
+  return Array.from(root.querySelectorAll(`.${INK}`), (el): Area => {
+    const r = el.getBoundingClientRect();
+    return [(r.left - all.left) / all.width, (r.top - all.top) / all.height,
+      (r.right - all.left) / all.width, (r.bottom - all.top) / all.height];
+  });
+};
+
 const Label: FC<{ x: number; y: number; text: string }> = ({ x, y, text }) => (
-  <div style={{
+  <div className={INK} style={{
     position: "absolute", left: pct(clamp(x, 0.07, 0.93)), top: pct(clamp(y, 0.01, 0.93)),
     transform: "translateX(-50%)", padding: "2px 8px", borderRadius: 6, whiteSpace: "nowrap",
     background: COLOR, color: "#111", fontSize: 17, fontWeight: 700, lineHeight: "24px",
@@ -45,7 +57,7 @@ const Label: FC<{ x: number; y: number; text: string }> = ({ x, y, text }) => (
 );
 
 const Step: FC<{ x: number; y: number; step: number }> = ({ x, y, step }) => (
-  <div style={{
+  <div className={INK} style={{
     position: "absolute", left: pct(clamp(x, 0.02, 0.98)), top: pct(clamp(y, 0.03, 0.97)),
     transform: "translate(-50%, -50%)", minWidth: 36, height: 36, boxSizing: "border-box", borderRadius: 18,
     border: `3px solid ${COLOR}`, background: "#111", color: COLOR,
@@ -63,7 +75,7 @@ const Shape: FC<{ mark: Mark }> = ({ mark: { type, label, x1, y1, x2, y2, step }
             <path d="M0 0L10 5L0 10z" fill={COLOR} stroke={EDGE} strokeWidth="0.6" />
           </marker>
         </defs>
-        <line {...line} stroke={EDGE} strokeWidth={9} />
+        <line className={INK} {...line} stroke={EDGE} strokeWidth={9} />
         <line {...line} stroke={COLOR} strokeWidth={5} markerEnd="url(#skydeck-tip)" />
       </svg>
       {label && <Label x={x1} y={y1 + (y1 > y2 ? 0.015 : -0.05)} text={label} />}
@@ -71,7 +83,7 @@ const Shape: FC<{ mark: Mark }> = ({ mark: { type, label, x1, y1, x2, y2, step }
     </>;
   }
   return <>
-    <div style={{
+    <div className={INK} style={{
       position: "absolute", left: pct(x1), top: pct(y1), width: pct(x2 - x1), height: pct(y2 - y1),
       margin: -6, padding: 6, boxSizing: "content-box",
       border: `4px solid ${COLOR}`, borderRadius: type === "circle" ? "50%" : 10,
@@ -83,20 +95,26 @@ const Shape: FC<{ mark: Mark }> = ({ mark: { type, label, x1, y1, x2, y2, step }
 };
 
 export const Overlay: FC = () => {
-  const { phase, hint, marks } = useGuide();
-  if (phase === "idle") return null;
+  const { phase, hint, marks, looking } = useGuide();
+  const root = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    guide.inkAreas = () => inkAreas(root.current);
+    return () => { guide.inkAreas = () => []; };
+  }, []);
+  if (phase === "idle") return looking ? <Tick /> : null;
   // Nothing may cover the screenshot, but gamescope only takes one when a new frame
   // arrives, and a still menu never sends any. One faint blinking pixel does.
   if (phase === "capturing") return <Tick />;
-  const text = phase === "thinking" ? "Claude 正在看画面…" : hint;
+  const text = hint || (phase === "thinking" ? "Claude 正在看画面…" : "");
   // Keep the hint away from what it points at.
   const low = marks.filter((m) => Math.max(m.y1, m.y2) > 0.78).length;
   const high = marks.filter((m) => Math.min(m.y1, m.y2) < 0.2).length;
   return (
-    <div id="skydeck-overlay" style={{ position: "fixed", inset: 0, zIndex: 7002, pointerEvents: "none" }}>
+    <div id="skydeck-overlay" ref={root} style={{ position: "fixed", inset: 0, zIndex: 7002, pointerEvents: "none" }}>
       <KeepComposited />
+      {looking && <Tick />}
       {marks.map((mark, i) => <Shape key={i} mark={mark} />)}
-      {text && <div style={{
+      {text && <div className={INK} style={{
         position: "absolute", left: "50%", transform: "translateX(-50%)", maxWidth: "76%",
         ...(low > high ? { top: 28 } : { bottom: 56 }),
         padding: "10px 18px", borderRadius: 12, background: "rgba(12,14,18,.88)",

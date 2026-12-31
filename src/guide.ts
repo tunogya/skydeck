@@ -19,37 +19,56 @@ export interface Settings {
 }
 interface Answer {
   hint?: string; marks?: Mark[]; seconds?: number;
-  error?: string; busy?: boolean; unchanged?: boolean;
+  error?: string; busy?: boolean; cancelled?: boolean;
 }
+type Screen = "same" | "moving" | "replaced";
+interface Look { changed?: boolean; settled?: boolean; error?: string }
+/** x1, y1, x2, y2 as fractions of the screen */
+export type Area = [number, number, number, number];
 export interface State {
   phase: "idle" | "capturing" | "thinking" | "showing" | "error";
   hint: string;
   marks: Mark[];
   seconds?: number;
   auto: boolean;
+  looking: boolean; // a screenshot is being taken while our drawing may stay up
   settings?: Settings;
 }
 
 const getSettings = callable<[], Settings>("get_settings");
 const setSetting = callable<[key: string, value: unknown], Settings>("set_setting");
-const analyze = callable<[game: string, question: string, auto: boolean], Answer>("analyze");
+const analyze = callable<[game: string, question: string, auto: boolean, run: number], Answer>("analyze");
+const look = callable<[covered: Area[]], Look>("look");
+const cancel = callable<[run: number], void>("cancel");
+export const getNotes = callable<[game: string], string>("get_notes");
+export const clearNotes = callable<[game: string], string>("clear_notes");
 const warmUp = callable<[game: string], Answer>("warm_up");
 const stopWorker = callable<[], void>("stop_worker");
 
 export const currentGame = () => Router.MainRunningApp?.display_name ?? "";
 const KEEP_SECONDS = 120; // numbered steps take a while to carry out; a tap still closes them
+const LOOK_MS = 2000; // pause between two looks at the screen
+const MOVING_MS = 8000; // when the picture never settles, ask anyway after this long
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export class Guide {
-  state: State = { phase: "idle", hint: "", marks: [], auto: false };
+  state: State = { phase: "idle", hint: "", marks: [], auto: false, looking: false };
   private listeners = new Set<() => void>();
   private hideTimer?: ReturnType<typeof setTimeout>;
   private autoTimer?: ReturnType<typeof setTimeout>;
   private asking = false;
+  private lastAsked = 0;
+  private autoAnswer = false; // the answer on screen came from auto mode
+  private changedSince = 0;
+  private failedLooks = 0;
+  private screen: Screen = "same"; // compared with the screenshot being analysed
+  /** Where our own drawing is, so that it does not count as a change. Set by the overlay. */
+  inkAreas: () => Area[] = () => [];
   private run = 0; // answers to a cancelled run are dropped
 
   start() {
     addEventListener("captured", this.onCaptured);
+    addEventListener("partial", this.onPartial);
     addEventListener("button", this.onButton);
     getSettings().then((settings) => this.set({ settings })).catch(console.error);
   }
@@ -59,6 +78,7 @@ export class Guide {
     clearTimeout(this.hideTimer);
     clearTimeout(this.autoTimer);
     removeEventListener("captured", this.onCaptured);
+    removeEventListener("partial", this.onPartial);
     removeEventListener("button", this.onButton);
     this.listeners.clear();
   }
@@ -75,6 +95,11 @@ export class Guide {
 
   private onCaptured = (auto: boolean) => {
     if (this.state.phase === "capturing") this.set({ phase: auto ? "idle" : "thinking" });
+  };
+
+  private onPartial = (run: number, hint: string, marks: Mark[]) => {
+    if (run !== this.run || !this.asking || this.screen === "replaced") return;
+    this.set({ phase: "thinking", hint, marks: this.screen === "moving" ? [] : marks });
   };
 
   private onButton = (kind: "hold" | "tap") => {
@@ -99,18 +124,23 @@ export class Guide {
     await this.ask(question);
   };
 
-  ask = async (question = "", auto = false) => {
+  /** `again`: this repeats a question whose screen changed; it is not repeated a second time. */
+  ask = async (question = "", auto = false, again = false): Promise<void> => {
     if (this.asking) return;
     this.asking = true;
+    this.lastAsked = Date.now();
     clearTimeout(this.hideTimer);
     const run = ++this.run;
     // Our own drawing must be gone before the screenshot is taken.
     const wasVisible = this.state.phase !== "idle";
     this.set({ phase: "capturing", hint: "", marks: [] });
     if (wasVisible) await sleep(200);
+    this.screen = "same" as Screen; // changes while we wait
     let answer: Answer;
     try {
-      answer = await analyze(currentGame(), question, auto);
+      const answering = analyze(currentGame(), question, auto, run);
+      this.watchScreen(run, !again).catch(console.error);
+      answer = await answering;
     } catch (e) {
       answer = { error: "插件后端没有响应" };
       console.error("[Skydeck]", e);
@@ -118,15 +148,48 @@ export class Guide {
       this.asking = false;
     }
     if (run !== this.run) return;
-    if (answer.unchanged) return this.set({ phase: "idle" });
     if (answer.busy) return this.show("error", "上一次分析还没结束，请稍等", [], undefined, 3);
     if (answer.error) {
       if (auto) this.setAuto(false);
       return this.show("error", answer.error, [], undefined, 6);
     }
-    this.show("showing", answer.hint ?? "", answer.marks ?? [], answer.seconds,
-      !auto && answer.marks?.some((m) => m.step) ? KEEP_SECONDS : undefined);
+    if (answer.cancelled || this.screen === "replaced") {
+      if (auto) return this.dismiss(); // the auto loop looks again when it is due
+      return this.ask(question, false, true);
+    }
+    // While everything moves, the words still help but the marks would point at the wrong place.
+    const marks = this.screen === "moving" ? [] : answer.marks ?? [];
+    this.autoAnswer = auto;
+    this.show("showing", answer.hint ?? "", marks, answer.seconds,
+      !auto && marks.some((m) => m.step) ? KEEP_SECONDS : undefined);
   };
+
+  /** While Claude is thinking, notice that the question is out of date. */
+  private async watchScreen(run: number, mayCancel: boolean) {
+    const current = () => this.asking && run === this.run;
+    while (current()) {
+      await sleep(LOOK_MS);
+      if (!current() || this.state.phase === "capturing") continue;
+      const now = await this.look();
+      if (!current() || now.error) continue;
+      this.screen = now.changed ? "moving" : "same";
+      if (now.changed && now.settled && mayCancel) {
+        this.screen = "replaced";
+        this.set({ hint: "", marks: [] });
+        await cancel(run);
+        return;
+      }
+    }
+  }
+
+  private async look(): Promise<Look> {
+    this.set({ looking: true });
+    try {
+      return await look(this.inkAreas());
+    } finally {
+      this.set({ looking: false });
+    }
+  }
 
   show(phase: "showing" | "error", hint: string, marks: Mark[], seconds?: number, duration = this.state.settings?.duration ?? 12) {
     clearTimeout(this.hideTimer);
@@ -147,6 +210,7 @@ export class Guide {
   setAuto = (auto: boolean) => {
     clearTimeout(this.autoTimer);
     this.set({ auto });
+    this.changedSince = this.failedLooks = 0;
     if (auto) {
       warmUp(currentGame()).catch(console.error);
       this.autoTimer = setTimeout(this.autoTick, 3000);
@@ -157,13 +221,37 @@ export class Guide {
 
   private autoTick = async () => {
     if (!currentGame()) return this.setAuto(false);
-    // Wait for the current hint to go away, so the overlay never flickers.
-    if (this.state.phase === "idle") await this.ask("", true);
-    if (this.state.auto) {
-      const wait = this.state.phase === "idle" ? this.state.settings?.interval ?? 30 : this.state.settings?.duration ?? 12;
-      this.autoTimer = setTimeout(this.autoTick, (wait + 0.5) * 1000);
+    try {
+      // An answer the player asked for stays until it is closed or times out.
+      if (!this.asking && (this.state.phase === "idle" || this.autoAnswer)) await this.askIfChanged();
+    } catch (e) {
+      console.error("[Skydeck]", e);
     }
+    if (this.state.auto) this.autoTimer = setTimeout(this.autoTick, LOOK_MS);
   };
+
+  private async askIfChanged() {
+    const run = this.run;
+    const now = await this.look();
+    if (!this.state.auto || this.asking || run !== this.run) return;
+    if (now.error) {
+      if (++this.failedLooks < 3) return;
+      this.setAuto(false);
+      return this.show("error", now.error, [], undefined, 6);
+    }
+    this.failedLooks = 0;
+    if (!now.changed) {
+      this.changedSince = 0;
+      return;
+    }
+    this.changedSince ||= Date.now();
+    // Wait for animations to end, but some games never stand still.
+    if (!now.settled && Date.now() - this.changedSince < MOVING_MS) return;
+    if (now.settled && this.state.phase === "showing") this.dismiss();
+    if (Date.now() - this.lastAsked < (this.state.settings?.interval ?? 30) * 1000) return;
+    this.changedSince = 0;
+    await this.ask("", true);
+  }
 }
 
 export const guide = new Guide();
