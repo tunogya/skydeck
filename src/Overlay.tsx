@@ -1,5 +1,5 @@
 import * as DeckyUI from "@decky/ui";
-import { FC, useEffect, useRef, useState } from "react";
+import { FC, ReactNode, useEffect, useRef, useState } from "react";
 import { Area, guide, Mark, useGuide } from "./guide";
 
 // Steam's own hook that keeps its UI layer composited over the running game.
@@ -58,30 +58,42 @@ const WORDS = [
 ];
 const PULSE = [0.25, 0.45, 0.65, 0.85, 1, 0.85, 0.65, 0.45]; // size of the star, frame by frame
 
-const Thinking: FC = () => {
-  const [word] = useState(() => WORDS[Math.floor(Math.random() * WORDS.length)]);
+const RED = "#ff6b6b";
+// No box behind our words: a dark outline keeps them readable on any picture.
+const OUTLINE = { WebkitTextStroke: "4px rgba(20,12,8,.85)", paintOrder: "stroke fill" } as const;
+
+const Star: FC<{ color: string; pulsing?: boolean }> = ({ color, pulsing }) => {
   const [frame, setFrame] = useState(0);
   useEffect(() => {
+    if (!pulsing) return;
     const timer = setInterval(() => setFrame((f) => (f + 1) % PULSE.length), 120);
     return () => clearInterval(timer);
-  }, []);
-  const rays = [0, 60, 120].map((turn) => (
-    <line key={turn} x1={-10 * PULSE[frame]} x2={10 * PULSE[frame]} y1="0" y2="0" transform={`rotate(${turn + 30})`} />
-  ));
-  // No box behind it, so a dark outline keeps it readable on bright pictures.
+  }, [pulsing]);
+  const size = 10 * (pulsing ? PULSE[frame] : 0.85);
+  const rays = [30, 90, 150].map((turn) => <line key={turn} x1={-size} x2={size} y1="0" y2="0" transform={`rotate(${turn})`} />);
   return (
+    <svg width="28" height="28" viewBox="-14 -14 28 28" strokeLinecap="round" style={{ flexShrink: 0 }}>
+      <g stroke="rgba(20,12,8,.85)" strokeWidth="7">{rays}</g>
+      <g stroke={color} strokeWidth="3.4">{rays}</g>
+    </svg>
+  );
+};
+
+const Words: FC<{ star: string; pulsing?: boolean; color?: string; top?: boolean; children: ReactNode }> =
+  ({ star, pulsing, color = "#fff", top, children }) => (
     <div className={INK} style={{
-      position: "absolute", left: "50%", bottom: 56, transform: "translateX(-50%)", display: "flex", alignItems: "center",
-      gap: 10, color: ORANGE, fontSize: 22, fontWeight: 600, lineHeight: "30px", whiteSpace: "nowrap",
-      WebkitTextStroke: "4px rgba(20,12,8,.85)", paintOrder: "stroke fill",
+      position: "absolute", left: "50%", transform: "translateX(-50%)", ...(top ? { top: 28 } : { bottom: 56 }),
+      display: "flex", gap: 10, width: "max-content", maxWidth: "76%",
+      color, fontSize: 22, fontWeight: 600, lineHeight: "30px", ...OUTLINE,
     }}>
-      <svg width="28" height="28" viewBox="-14 -14 28 28" strokeLinecap="round">
-        <g stroke="rgba(20,12,8,.85)" strokeWidth="7">{rays}</g>
-        <g stroke={ORANGE} strokeWidth="3.4">{rays}</g>
-      </svg>
-      {word}…
+      <Star color={star} pulsing={pulsing} />
+      <div>{children}</div>
     </div>
   );
+
+const Thinking: FC = () => {
+  const [word] = useState(() => WORDS[Math.floor(Math.random() * WORDS.length)]);
+  return <Words star={ORANGE} color={ORANGE} pulsing>{word}…</Words>;
 };
 
 const Label: FC<{ x: number; y: number; text: string }> = ({ x, y, text }) => (
@@ -150,13 +162,7 @@ export const Overlay: FC = () => {
       {looking && <Tick />}
       {marks.map((mark, i) => <Shape key={i} mark={mark} />)}
       {phase === "thinking" && !hint && <Thinking />}
-      {hint && <div className={INK} style={{
-        position: "absolute", left: "50%", transform: "translateX(-50%)", maxWidth: "76%",
-        ...(low > high ? { top: 28 } : { bottom: 56 }),
-        padding: "10px 18px", borderRadius: 12, background: "rgba(12,14,18,.88)",
-        borderLeft: `5px solid ${phase === "error" ? "#ff6b6b" : COLOR}`,
-        color: "#fff", fontSize: 20, lineHeight: "28px", fontWeight: 500,
-      }}>{hint}</div>}
+      {hint && <Words star={phase === "error" ? RED : ORANGE} pulsing={phase === "thinking"} top={low > high}>{hint}</Words>}
     </div>
   );
 };
