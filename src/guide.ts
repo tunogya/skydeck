@@ -7,9 +7,11 @@ export interface Mark {
   label: string;
   // fractions of the screen, 0..1
   x1: number; y1: number; x2: number; y2: number;
+  step?: number; // order to do things in
 }
 export interface Settings {
   model: string;
+  effort: string;
   hotkey: string;
   duration: number;
   interval: number;
@@ -35,6 +37,7 @@ const warmUp = callable<[game: string], Answer>("warm_up");
 const stopWorker = callable<[], void>("stop_worker");
 
 export const currentGame = () => Router.MainRunningApp?.display_name ?? "";
+const KEEP_SECONDS = 120; // numbered steps take a while to carry out; a tap still closes them
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export class Guide {
@@ -121,7 +124,8 @@ export class Guide {
       if (auto) this.setAuto(false);
       return this.show("error", answer.error, [], undefined, 6);
     }
-    this.show("showing", answer.hint ?? "", answer.marks ?? [], answer.seconds);
+    this.show("showing", answer.hint ?? "", answer.marks ?? [], answer.seconds,
+      !auto && answer.marks?.some((m) => m.step) ? KEEP_SECONDS : undefined);
   };
 
   show(phase: "showing" | "error", hint: string, marks: Mark[], seconds?: number, duration = this.state.settings?.duration ?? 12) {

@@ -44,7 +44,16 @@ const Label: FC<{ x: number; y: number; text: string }> = ({ x, y, text }) => (
   }}>{text}</div>
 );
 
-const Shape: FC<{ mark: Mark }> = ({ mark: { type, label, x1, y1, x2, y2 } }) => {
+const Step: FC<{ x: number; y: number; step: number }> = ({ x, y, step }) => (
+  <div style={{
+    position: "absolute", left: pct(clamp(x, 0.02, 0.98)), top: pct(clamp(y, 0.03, 0.97)),
+    transform: "translate(-50%, -50%)", minWidth: 36, height: 36, boxSizing: "border-box", borderRadius: 18,
+    border: `3px solid ${COLOR}`, background: "#111", color: COLOR,
+    fontSize: 22, fontWeight: 800, lineHeight: "30px", textAlign: "center",
+  }}>{step}</div>
+);
+
+const Shape: FC<{ mark: Mark }> = ({ mark: { type, label, x1, y1, x2, y2, step } }) => {
   if (type === "arrow") {
     const line = { x1: pct(x1), y1: pct(y1), x2: pct(x2), y2: pct(y2), strokeLinecap: "round" as const };
     return <>
@@ -58,6 +67,7 @@ const Shape: FC<{ mark: Mark }> = ({ mark: { type, label, x1, y1, x2, y2 } }) =>
         <line {...line} stroke={COLOR} strokeWidth={5} markerEnd="url(#skydeck-tip)" />
       </svg>
       {label && <Label x={x1} y={y1 + (y1 > y2 ? 0.015 : -0.05)} text={label} />}
+      {step && <Step x={x1} y={y1} step={step} />}
     </>;
   }
   return <>
@@ -68,6 +78,7 @@ const Shape: FC<{ mark: Mark }> = ({ mark: { type, label, x1, y1, x2, y2 } }) =>
       boxShadow: `0 0 0 2px ${EDGE}, inset 0 0 0 2px ${EDGE}`,
     }} />
     {label && <Label x={(x1 + x2) / 2} y={y1 > 0.08 ? y1 - 0.06 : y2 + 0.02} text={label} />}
+    {step && <Step x={x1} y={y1} step={step} />}
   </>;
 };
 
