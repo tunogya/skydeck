@@ -1,6 +1,6 @@
 import * as DeckyUI from "@decky/ui";
-import { FC, ReactNode, useEffect, useRef, useState } from "react";
-import { Area, guide, Mark, useGuide } from "./guide";
+import { FC, useEffect, useMemo, useRef, useState } from "react";
+import { Area, currentGame, guide, Mark, useGuide } from "./guide";
 
 // Steam's own hook that keeps its UI layer composited over the running game.
 // "Notification" is the level toasts use: visible, but the game keeps the input.
@@ -67,15 +67,16 @@ const BODY = [[3, 0, 12, 8], [1, 4, 2, 2], [15, 4, 2, 2]];
 const EYES = [[5, 2, 1, 2], [12, 2, 1, 2]];
 const LEGS = [4, 6, 11, 13];
 
-const Crab: FC<{ color: string; walking?: boolean }> = ({ color, walking }) => {
+const Crab: FC<{ color: string; mood: Mood }> = ({ color, mood }) => {
+  const awake = mood === "listening" || mood === "thinking"; // at rest it stands still, which costs no frames
   const [step, setStep] = useState(0);
   useEffect(() => {
-    if (!walking) return;
+    if (!awake) return;
     const timer = setInterval(() => setStep((n) => n + 1), 180);
     return () => clearInterval(timer);
-  }, [walking]);
-  const blinking = step % 16 === 15;
-  const blocks = [...BODY, ...LEGS.map((x, i) => [x, 8, 1, walking && (step + i) % 2 ? 1 : 2])];
+  }, [awake]);
+  const blinking = awake && step % (mood === "listening" ? 5 : 16) === 4;
+  const blocks = [...BODY, ...LEGS.map((x, i) => [x, 8, 1, mood === "thinking" && (step + i) % 2 ? 1 : 2])];
   const draw = ([x, y, width, height]: number[]) => <rect key={`${x},${y}`} {...{ x, y, width, height }} />;
   return (
     <svg width="54" height="36" viewBox="0 -1 18 12" shapeRendering="crispEdges" style={{ flexShrink: 0 }}>
@@ -85,18 +86,6 @@ const Crab: FC<{ color: string; walking?: boolean }> = ({ color, walking }) => {
     </svg>
   );
 };
-
-const Words: FC<{ crab: string; walking?: boolean; color?: string; children: ReactNode }> =
-  ({ crab, walking, color = "#fff", children }) => (
-    <div className={INK} style={{
-      position: "absolute", left: "50%", transform: "translateX(-50%)", bottom: 56,
-      display: "flex", gap: 10, width: "max-content", maxWidth: "76%",
-      color, fontSize: 22, fontWeight: 600, lineHeight: "30px", ...OUTLINE,
-    }}>
-      <Crab color={crab} walking={walking} />
-      <div>{children}</div>
-    </div>
-  );
 
 /** The hint slides by once, right to left. Words still being written join at the end. */
 const Caption: FC<{ text: string }> = ({ text }) => {
@@ -118,18 +107,40 @@ const Caption: FC<{ text: string }> = ({ text }) => {
     // The whole lane counts as ours: the words move while a screenshot is being taken.
     <div className={INK} style={{ position: "absolute", left: 0, right: 0, top: "14%", height: 36 }}>
       <div ref={words} style={{
-        position: "absolute", left: "100%", whiteSpace: "nowrap", display: "flex", gap: 10, alignItems: "center",
+        position: "absolute", left: "100%", whiteSpace: "nowrap", 
         color: "#fff", fontSize: 26, fontWeight: 600, lineHeight: "36px", ...OUTLINE,
       }}>
-        <Crab color={CLAUDE} walking />{text}
+        {text}
       </div>
     </div>
   );
 };
 
-const Thinking: FC<{ text?: string }> = ({ text }) => {
-  const [word] = useState(() => WORDS[Math.floor(Math.random() * WORDS.length)]);
-  return <Words crab={CLAUDE} color={ORANGE} walking>{text || `${word}…`}</Words>;
+type Mood = "resting" | "listening" | "thinking" | "failed";
+
+/** The crab has one fixed place in a corner. What it has to say stands next to it. */
+const Mascot: FC<{ corner: string; mood: Mood; text: string }> = ({ corner, mood, text }) => {
+  const right = corner.endsWith("right");
+  return (
+    <div className={INK} style={{
+      position: "absolute", [right ? "right" : "left"]: 20, [corner.startsWith("top") ? "top" : "bottom"]: 20,
+      display: "flex", flexDirection: right ? "row-reverse" : "row", alignItems: "center", gap: 10, maxWidth: "76%",
+      color: mood === "failed" ? "#fff" : ORANGE, fontSize: 22, fontWeight: 600, lineHeight: "30px", ...OUTLINE,
+    }}>
+      <Crab color={mood === "failed" ? RED : CLAUDE} mood={mood} />
+      {text && <div>{text}</div>}
+    </div>
+  );
+};
+
+/** Is a game running? Steam has no event for it that we could use here. */
+const useInGame = () => {
+  const [inGame, setInGame] = useState(() => !!currentGame());
+  useEffect(() => {
+    const timer = setInterval(() => setInGame(!!currentGame()), 3000);
+    return () => clearInterval(timer);
+  }, []);
+  return inGame;
 };
 
 const Label: FC<{ x: number; y: number; text: string }> = ({ x, y, text }) => (
@@ -163,25 +174,31 @@ const Shape: FC<{ mark: Mark }> = ({ mark: { type, label, x1, y1, x2, y2, step }
 };
 
 export const Overlay: FC = () => {
-  const { phase, hint, hintRead, run, marks, looking } = useGuide();
+  const { phase, hint, hintRead, run, marks, looking, settings } = useGuide();
+  const inGame = useInGame();
   const root = useRef<HTMLDivElement>(null);
   useEffect(() => {
     guide.inkAreas = () => inkAreas(root.current);
     return () => { guide.inkAreas = () => []; };
   }, []);
-  if (phase === "idle") return looking ? <Tick /> : null;
-  // Nothing may cover the screenshot, but gamescope only takes one when a new frame
-  // arrives, and a still menu never sends any. One faint blinking pixel does.
-  if (phase === "capturing") return <Tick />;
+  const word = useMemo(() => `${WORDS[Math.floor(Math.random() * WORDS.length)]}…`, [run]);
+  const atRest = inGame && !!settings?.crab_idle;
+  const busy = phase === "listening" || phase === "thinking" || phase === "showing" || phase === "error";
+  const mood: Mood = phase === "listening" || phase === "thinking" ? phase : phase === "error" ? "failed" : "resting";
+  const says = phase === "thinking" ? word : phase === "error" ? hint : phase === "listening" ? hint || word : "";
   const caption = hint && !hintRead && (phase === "thinking" || phase === "showing");
+  // gamescope only takes a screenshot when a new frame arrives, and a still menu never sends
+  // any. One faint blinking pixel does.
+  const tick = looking || phase === "capturing";
+  if (!atRest && !busy) return tick ? <Tick /> : null;
+  // The screenshot for Claude is taken while "capturing": only the crab may be on it.
   return (
     <div id="skydeck-overlay" ref={root} style={{ position: "fixed", inset: 0, zIndex: 7002, pointerEvents: "none" }}>
       <KeepComposited />
-      {looking && <Tick />}
+      {tick && <Tick />}
       {marks.map((mark, i) => <Shape key={i} mark={mark} />)}
-      {(phase === "listening" || (phase === "thinking" && !hint)) && <Thinking text={hint} />}
+      <Mascot corner={settings?.crab ?? "bottom-left"} mood={mood} text={says} />
       {caption && <Caption key={run} text={hint} />}
-      {phase === "error" && <Words crab={RED}>{hint}</Words>}
     </div>
   );
 };

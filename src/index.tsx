@@ -15,6 +15,12 @@ const EFFORTS = [
   { data: "medium", label: "仔细" },
   { data: "high", label: "深入（最慢）" },
 ];
+const CORNERS = [
+  { data: "bottom-left", label: "左下角" },
+  { data: "bottom-right", label: "右下角" },
+  { data: "top-left", label: "左上角" },
+  { data: "top-right", label: "右上角" },
+];
 const keys = (verb: string) =>
   [...["L4", "L5", "R4", "R5"].map((b) => ({ data: b, label: `${verb} ${b}` })), { data: "none", label: "关闭" }];
 
@@ -103,6 +109,14 @@ const Panel: FC = () => {
       <PanelSectionRow>
         <DropdownItem label="快捷键" description="长按提问，短按关闭提示" rgOptions={keys("长按")} selectedOption={settings.hotkey}
           onChange={(o) => guide.save("hotkey", o.data)} />
+      </PanelSectionRow>
+      <PanelSectionRow>
+        <DropdownItem label="小螃蟹的位置" rgOptions={CORNERS} selectedOption={settings.crab}
+          onChange={(o) => guide.save("crab", o.data)} />
+      </PanelSectionRow>
+      <PanelSectionRow>
+        <ToggleField label="一直显示小螃蟹" description="关闭后只在工作时出现。常驻可能略微增加耗电"
+          checked={settings.crab_idle} onChange={(on) => guide.save("crab_idle", on)} />
       </PanelSectionRow>
       <PanelSectionRow>
         <DropdownItem label="模型" rgOptions={MODELS} selectedOption={settings.model}
