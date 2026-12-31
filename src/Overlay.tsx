@@ -95,7 +95,7 @@ const Shape: FC<{ mark: Mark }> = ({ mark: { type, label, x1, y1, x2, y2, step }
 };
 
 export const Overlay: FC = () => {
-  const { phase, hint, marks, looking } = useGuide();
+  const { phase, hint, spoken, marks, looking } = useGuide();
   const root = useRef<HTMLDivElement>(null);
   useEffect(() => {
     guide.inkAreas = () => inkAreas(root.current);
@@ -120,7 +120,10 @@ export const Overlay: FC = () => {
         padding: "10px 18px", borderRadius: 12, background: "rgba(12,14,18,.88)",
         borderLeft: `5px solid ${phase === "error" ? "#ff6b6b" : COLOR}`,
         color: "#fff", fontSize: 20, lineHeight: "28px", fontWeight: 500,
-      }}>{text}</div>}
+      }}>
+        {spoken && <div style={{ fontSize: 15, lineHeight: "22px", opacity: 0.7 }}>你问：{spoken}</div>}
+        {text}
+      </div>}
     </div>
   );
 };
