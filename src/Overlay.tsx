@@ -79,7 +79,8 @@ const Crab: FC<{ color: string; mood: Mood }> = ({ color, mood }) => {
   const blocks = [...BODY, ...LEGS.map((x, i) => [x, 8, 1, mood === "thinking" && (step + i) % 2 ? 1 : 2])];
   const draw = ([x, y, width, height]: number[]) => <rect key={`${x},${y}`} {...{ x, y, width, height }} />;
   return (
-    <svg width="54" height="36" viewBox="0 -1 18 12" shapeRendering="crispEdges" style={{ flexShrink: 0 }}>
+    <svg width="54" height="36" viewBox="0 -1 18 12" shapeRendering="crispEdges"
+      style={{ flexShrink: 0, opacity: mood === "resting" ? 0.4 : 0.7, transition: "opacity .3s" }}>
       <g stroke="rgb(20,12,8)" strokeWidth="1.6">{blocks.map(draw)}</g>
       <g fill={color}>{blocks.map(draw)}</g>
       <g fill="#140c08">{(blinking ? EYES.map(([x, , w]) => [x, 3, w, 0.5]) : EYES).map(draw)}</g>
