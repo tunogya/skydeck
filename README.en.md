@@ -6,7 +6,9 @@ Let Claude look at your Steam Deck game and draw what to do next right on top of
 
 Skydeck is a [Decky Loader](https://decky.xyz) plugin. It is not built for one particular game. If it is on the screen, Claude can look at it: turn-based fights, puzzles, finding the way, or a menu that makes no sense.
 
-<!-- sample image -->
+![Concept picture: a fight in Slay the Spire 2. Claude numbers two cards in playing order, and Claude, Codex and Grok each send a comment](docs/concept.jpg)
+
+> **This is a concept picture, not a real capture.** The plugin supports only Claude today; the boxes, numbers and crab look like the existing feature. Comments from Codex and Grok are just an idea and do not exist yet. All text in the picture is made up. Claude's line says: play the power first, then defend, to block the 4 damage.
 
 ## What it does
 
@@ -89,4 +91,4 @@ The code is under the [BSD-3-Clause](LICENSE) license.
 
 Speech recognition uses [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) (Apache-2.0) and the [SenseVoice](https://github.com/FunAudioLLM/SenseVoice) model ([model license](https://github.com/modelscope/FunASR/blob/main/MODEL_LICENSE)). Users download them; they are not part of this repository or the package.
 
-Skydeck is a personal project, not affiliated with Anthropic, Valve or any game company. Claude and the crab belong to Anthropic.
+Skydeck is a personal project, not affiliated with Anthropic, Valve or any game company. Claude and the crab belong to Anthropic. The concept picture is based on a scene from Slay the Spire 2, which belongs to Mega Crit.

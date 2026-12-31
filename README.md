@@ -6,7 +6,9 @@
 
 Skydeck 是一个 [Decky Loader](https://decky.xyz) 插件。它不针对某个游戏，看得见的画面就能分析：回合制战斗、解谜、找路、看不懂的菜单都可以。
 
-<!-- 样例图 -->
+![概念图：杀戮尖塔 2 的战斗画面，Claude 用 1、2 圈出出牌顺序，Claude、Codex、Grok 各发一条弹幕](docs/concept.jpg)
+
+> **这是概念图，不是实际截图。** 目前插件只支持 Claude，圈注、编号和小螃蟹是现有功能的样子。Codex 和 Grok 的弹幕只是设想，尚未实现，图中文字均为示例。
 
 ## 能做什么
 
@@ -89,4 +91,4 @@ npm test          # 单元测试；LIVE=1 npm test 会真正调用 Claude
 
 语音识别使用 [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)（Apache-2.0）和 [SenseVoice](https://github.com/FunAudioLLM/SenseVoice) 模型（[模型许可](https://github.com/modelscope/FunASR/blob/main/MODEL_LICENSE)）。它们由用户自行下载，不包含在本仓库和安装包里。
 
-Skydeck 是个人项目，与 Anthropic、Valve 及各游戏厂商无关。Claude 和小螃蟹形象归 Anthropic 所有。
+Skydeck 是个人项目，与 Anthropic、Valve 及各游戏厂商无关。Claude 和小螃蟹形象归 Anthropic 所有。概念图的底图是《杀戮尖塔 2》的游戏画面，归 Mega Crit 所有。
