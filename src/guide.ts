@@ -28,6 +28,7 @@ export type Area = [number, number, number, number];
 export interface State {
   phase: "idle" | "listening" | "capturing" | "thinking" | "showing" | "error";
   hint: string;
+  lastHint: string; // stays readable in the quick access menu
   hintRead: boolean; // the hint has slid across the screen
   run: number;
   marks: Mark[];
@@ -58,7 +59,7 @@ const MOVING_MS = 8000; // when the picture never settles, ask anyway after this
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export class Guide {
-  state: State = { phase: "idle", hint: "", hintRead: false, run: 0, marks: [], auto: false, looking: false };
+  state: State = { phase: "idle", hint: "", lastHint: "", hintRead: false, run: 0, marks: [], auto: false, looking: false };
   private listeners = new Set<() => void>();
   private hideTimer?: ReturnType<typeof setTimeout>;
   private autoTimer?: ReturnType<typeof setTimeout>;
@@ -188,7 +189,9 @@ export class Guide {
     // While everything moves, the words still help but the marks would point at the wrong place.
     const marks = this.screen === "moving" ? [] : answer.marks ?? [];
     this.autoAnswer = auto;
+    this.set({ lastHint: answer.hint ?? "" });
     this.show("showing", answer.hint ?? "", marks, answer.seconds);
+    if (!auto && marks.length && !marks.some((m) => m.step)) this.dropOldMarks(run).catch(console.error);
     if (this.state.hintRead) this.onHintRead(); // it was a short one
   };
 
@@ -206,6 +209,21 @@ export class Guide {
         this.set({ hint: "", marks: [] });
         await cancel(run);
         return;
+      }
+    }
+  }
+
+  /** Marks point at things on one picture. Numbered ones stay: each step the player takes changes it. */
+  private async dropOldMarks(run: number) {
+    const current = () => run === this.run && this.state.phase === "showing" && this.state.marks.length > 0;
+    while (current()) {
+      await sleep(LOOK_MS);
+      if (!current()) return;
+      const now = await this.look();
+      if (!current() || now.error) return;
+      if (now.changed && now.settled) {
+        if (this.state.hintRead) this.dismiss();
+        else this.set({ marks: [] });
       }
     }
   }
@@ -285,6 +303,7 @@ export class Guide {
       if (this.state.hintRead) this.dismiss();
       else this.set({ marks: [] }); // let the sentence finish
     }
+    if (this.state.phase === "showing" && !this.state.hintRead) return; // the sentence is still passing by
     if (Date.now() - this.lastAsked < (this.state.settings?.interval ?? 30) * 1000) return;
     this.changedSince = 0;
     await this.ask("", true);

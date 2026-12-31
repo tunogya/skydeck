@@ -60,12 +60,12 @@ const VoicePanel: FC = () => {
 };
 
 const Panel: FC = () => {
-  const { settings, auto, hint, seconds } = useGuide();
+  const { settings, auto, lastHint, seconds } = useGuide();
   const [question, setQuestion] = useState("");
   const game = currentGame();
   const [goal, setGoal] = useState<string>();
   const [notes, setNotes] = useState("");
-  useEffect(() => { getNotes(game).then(setNotes).catch(console.error); }, [game, hint]);
+  useEffect(() => { getNotes(game).then(setNotes).catch(console.error); }, [game, lastHint]);
   if (!settings) return <PanelSection title="正在加载…" />;
 
   return <>
@@ -78,7 +78,7 @@ const Panel: FC = () => {
         <TextField label="问一个问题" value={question} onChange={(e) => setQuestion(e.target.value)} />
         <ButtonItem layout="below" disabled={!question.trim()} onClick={() => guide.askFromMenu(question)}>提问</ButtonItem>
       </PanelSectionRow>
-      {hint && <PanelSectionRow>{hint}{seconds ? `（${seconds} 秒）` : ""}</PanelSectionRow>}
+      {lastHint && <PanelSectionRow>{lastHint}{seconds ? `（${seconds} 秒）` : ""}</PanelSectionRow>}
       <PanelSectionRow>
         <ToggleField label="自动指导" description="画面变化并停稳后自动分析，会持续消耗 Claude 用量"
           checked={auto} disabled={!game} onChange={guide.setAuto} />
