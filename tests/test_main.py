@@ -10,6 +10,26 @@ sys.modules["decky"] = types.SimpleNamespace(
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import main
 
+FAKE_CLAUDE = r"""
+import json, sys
+def out(**k): print(json.dumps(k), flush=True)
+turn = 0
+for line in sys.stdin:
+    m = json.loads(line)
+    if m["type"] == "control_request":
+        out(type="result", subtype="error_during_execution", is_error=True); continue
+    c = m["message"]["content"]
+    if c == "/clear":
+        turn = 0; out(type="conversation_reset"); out(type="result", subtype="success", result=""); continue
+    turn += 1
+    text = c[1]["text"]
+    if "asks: slow" in text: continue
+    answer = json.dumps({"hint": f"turn {turn} notes " + ("yes" if "N1" in text else "no"), "marks": [], "notes": "N1"})
+    out(type="stream_event", event={"type": "message_start"})
+    for part in (answer[:16], answer[16:]):
+        out(type="stream_event", event={"type": "content_block_delta", "delta": {"type": "text_delta", "text": part}})
+    out(type="result", subtype="success", result=answer)
+"""
 
 class Unit(unittest.TestCase):
     def test_parse(self):
@@ -34,10 +54,85 @@ class Unit(unittest.TestCase):
         for m in marks((0, -1, "2", True, None, 1.5)):
             self.assertNotIn("step", m)
 
-    def test_changed(self):
-        self.assertTrue(main.changed(None, b"aa"))
-        self.assertFalse(main.changed(b"\x10\x10", b"\x11\x10"))
-        self.assertTrue(main.changed(b"\x10\x10", b"\x60\x10"))
+    def test_partial(self):
+        full = '{"hint":"先打\\"痛击\\"\\n再防御","marks":[{"type":"box","label":"a","x1":0,"y1":0,"x2":50,"y2":50,"step":1},{"type":"box","label":"b","x1":50,"y1":0,"x2":100,"y2":50,"step":2}],"notes":"牌组"}'
+        seen = [main.parse_partial(full[:i], 100, 100) for i in range(len(full) + 1)]
+        self.assertEqual(seen[0], ("", []))
+        self.assertEqual([len(m) for _, m in seen], sorted(len(m) for _, m in seen))
+        self.assertEqual(seen[-1][0], '先打"痛击"\n再防御')
+        done = main.parse_answer(full, 100, 100)
+        self.assertEqual((seen[-1][1], done["notes"]), (done["marks"], "牌组"))
+        self.assertEqual(main.parse_partial('{"hint":"a\\u4e', 9, 9)[0], "a")
+
+    def test_difference(self):
+        w, h = main.THUMB_W, main.THUMB_H
+        old = bytes(w * h)
+        new = bytearray(old)
+        for y in range(10, 20):
+            for x in range(10, 30):
+                new[y * w + x] = 200
+        self.assertEqual(main.difference(None, old), 1)
+        self.assertEqual(main.difference(old, bytes([10]) * (w * h)), 0)
+        self.assertGreaterEqual(main.difference(old, bytes(new)), 200 / (w * h))
+        self.assertEqual(main.difference(old, bytes(new), [[10 / w, 10 / h, 30 / w, 20 / h]]), 0)
+        self.assertEqual(main.difference(old, bytes(new), [[0, 0, 1, 1]]), 0)
+
+    def test_look(self):
+        dark, light = bytes(main.THUMB_W * main.THUMB_H), bytes([200]) * (main.THUMB_W * main.THUMB_H)
+        shots = [dark, light, light, None]
+
+        async def glance():
+            return shots.pop(0)
+
+        async def go():
+            p = main.Plugin(); await p._main(); p.asked_thumb = p.prev_thumb = dark
+            real, main.glance = main.glance, glance
+            try:
+                return [tuple((await p.look([])).values()) for _ in range(4)]
+            finally:
+                main.glance = real
+                await p._unload()
+        self.assertEqual(asyncio.run(go()), [(False, True), (True, False), (True, True), (False, True)])
+
+    def test_conversation(self):
+        """Against a fake Claude: streaming, notes, no old screenshots, cancelling."""
+        home = tempfile.mkdtemp()
+        os.makedirs(home + "/.local/bin")
+        exe = home + "/.local/bin/claude"
+        with open(exe, "w") as f:
+            f.write(f"#!{sys.executable}\n" + FAKE_CLAUDE)
+        os.chmod(exe, 0o755)
+
+        async def fake_capture():
+            return b"jpeg", 100, 100, b"x"
+
+        async def go():
+            p = main.Plugin(); await p._main()
+            real, main.capture = main.capture, fake_capture
+            main.decky.DECKY_USER_HOME, old_home = home, main.decky.DECKY_USER_HOME
+            try:
+                first = await p.analyze("G", "", False, 1)
+                pid = p.worker.proc.pid
+                self.assertEqual((first["hint"], p.notes["G"]), ("turn 1 notes no", "N1"))
+                self.assertNotIn("notes", first)
+                self.assertIn(("partial", 1, "turn 1", []), events)
+                second = await p.analyze("G", "", False, 2)
+                self.assertEqual(second["hint"], "turn 1 notes yes")  # it forgot turn 1 but has the notes
+                slow = asyncio.create_task(p.analyze("G", "slow", False, 3))
+                await asyncio.sleep(.3)
+                await p.cancel(99)
+                self.assertFalse(p.cancelled)
+                await p.cancel(3)
+                self.assertEqual(await asyncio.wait_for(slow, 3), {"cancelled": True})
+                self.assertEqual((await p.analyze("G", "", False, 4))["hint"], "turn 1 notes yes")
+                self.assertEqual(p.worker.proc.pid, pid)
+                self.assertEqual(main.Plugin._load_notes(p), {"G": "N1"})
+                await p.clear_notes("G")
+                self.assertEqual(p._load_notes(), {})
+            finally:
+                main.capture, main.decky.DECKY_USER_HOME = real, old_home
+                await p._unload()
+        asyncio.run(go())
 
     def test_buttons(self):
         r = bytearray(64); r[10] = 1
@@ -61,7 +156,7 @@ class Live(unittest.TestCase):
             jpeg = await main.run("/usr/bin/ffmpeg", "-v", "error", "-f", "lavfi", "-i",
                                   "color=c=0x305030:s=1280x800,drawbox=x=900:y=200:w=200:h=400:color=red:t=fill",
                                   "-frames:v", "1", "-f", "mjpeg", "-")
-            return (jpeg, *main.jpeg_size(jpeg), bytes(640))
+            return (jpeg, *main.jpeg_size(jpeg), bytes(main.THUMB_W * main.THUMB_H))
 
         async def go():
             p = main.Plugin(); await p._main()
@@ -77,7 +172,6 @@ class Live(unittest.TestCase):
                     for k, want in (("x1", 900/1280), ("y1", .25), ("x2", 1100/1280), ("y2", .75)):
                         self.assertAlmostEqual(m[k], want, delta=.04)
                 self.assertIs(p.worker, first)
-                self.assertEqual(await p.analyze("Test", "", True), {"unchanged": True})
                 self.assertEqual(events.count(("captured", False)), 2)
             finally:
                 main.capture = real

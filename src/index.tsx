@@ -1,8 +1,8 @@
 import { definePlugin, routerHook } from "@decky/api";
 import { ButtonItem, DropdownItem, PanelSection, PanelSectionRow, SliderField, staticClasses, TextField, ToggleField } from "@decky/ui";
-import { FC, useState } from "react";
+import { FC, useEffect, useState } from "react";
 import { FaMapSigns } from "react-icons/fa";
-import { currentGame, guide, useGuide } from "./guide";
+import { clearNotes, currentGame, getNotes, guide, useGuide } from "./guide";
 import { canDrawOverGames, Overlay } from "./Overlay";
 
 const MODELS = [
@@ -22,6 +22,8 @@ const Panel: FC = () => {
   const [question, setQuestion] = useState("");
   const game = currentGame();
   const [goal, setGoal] = useState<string>();
+  const [notes, setNotes] = useState("");
+  useEffect(() => { getNotes(game).then(setNotes).catch(console.error); }, [game, hint]);
   if (!settings) return <PanelSection title="正在加载…" />;
 
   return <>
@@ -36,10 +38,17 @@ const Panel: FC = () => {
       </PanelSectionRow>
       {hint && <PanelSectionRow>{hint}{seconds ? `（${seconds} 秒）` : ""}</PanelSectionRow>}
       <PanelSectionRow>
-        <ToggleField label="自动指导" description="画面变化时自动分析，会持续消耗 Claude 用量"
+        <ToggleField label="自动指导" description="画面变化并停稳后自动分析，会持续消耗 Claude 用量"
           checked={auto} disabled={!game} onChange={guide.setAuto} />
       </PanelSectionRow>
     </PanelSection>
+
+    {notes && <PanelSection title="游戏笔记">
+      <PanelSectionRow><div style={{ fontSize: 14, lineHeight: "20px", whiteSpace: "pre-wrap" }}>{notes}</div></PanelSectionRow>
+      <PanelSectionRow>
+        <ButtonItem layout="below" description="开新的一局后，Claude 记错了可以清空" onClick={() => clearNotes(game).then(setNotes)}>清空笔记</ButtonItem>
+      </PanelSectionRow>
+    </PanelSection>}
 
     <PanelSection title="设置">
       {game && <PanelSectionRow>
@@ -64,7 +73,7 @@ const Panel: FC = () => {
           onChange={(v) => guide.save("duration", v)} />
       </PanelSectionRow>
       <PanelSectionRow>
-        <SliderField label="自动指导间隔" value={settings.interval} min={10} max={120} step={10} showValue valueSuffix=" 秒"
+        <SliderField label="自动指导间隔" description="两次自动分析之间至少隔这么久" value={settings.interval} min={10} max={120} step={10} showValue valueSuffix=" 秒"
           onChange={(v) => guide.save("interval", v)} />
       </PanelSectionRow>
       <PanelSectionRow>
