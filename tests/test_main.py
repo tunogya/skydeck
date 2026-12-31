@@ -205,10 +205,10 @@ class Unit(unittest.TestCase):
     def test_settings(self):
         async def go():
             p = main.Plugin(); p.settings = dict(main.DEFAULTS)
-            await p.set_setting("model", "evil"); await p.set_setting("effort", "evil"); await p.set_setting("x", 1); await p.set_setting("duration", 20)
+            await p.set_setting("model", "evil"); await p.set_setting("effort", "evil"); await p.set_setting("x", 1); await p.set_setting("interval", 20)
             return p._load()
         got = asyncio.run(go())
-        self.assertEqual((got["duration"], got["model"], got["effort"], "x" in got), (20, main.MODELS[0], "low", False))
+        self.assertEqual((got["interval"], got["model"], got["effort"], "x" in got), (20, main.MODELS[0], "low", False))
 
 
 @unittest.skipUnless(os.environ.get("LIVE"), "set LIVE=1 to ask the real Claude (uses your plan)")

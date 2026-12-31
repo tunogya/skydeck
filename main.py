@@ -30,7 +30,6 @@ DEFAULTS = {
     "effort": "low",
     "hotkey": "R5",
     "voice_key": "L4",
-    "duration": 12,
     "interval": 30,
     "goals": {},
 }

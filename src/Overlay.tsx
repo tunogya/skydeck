@@ -79,10 +79,10 @@ const Star: FC<{ color: string; pulsing?: boolean }> = ({ color, pulsing }) => {
   );
 };
 
-const Words: FC<{ star: string; pulsing?: boolean; color?: string; top?: boolean; children: ReactNode }> =
-  ({ star, pulsing, color = "#fff", top, children }) => (
+const Words: FC<{ star: string; pulsing?: boolean; color?: string; children: ReactNode }> =
+  ({ star, pulsing, color = "#fff", children }) => (
     <div className={INK} style={{
-      position: "absolute", left: "50%", transform: "translateX(-50%)", ...(top ? { top: 28 } : { bottom: 56 }),
+      position: "absolute", left: "50%", transform: "translateX(-50%)", bottom: 56,
       display: "flex", gap: 10, width: "max-content", maxWidth: "76%",
       color, fontSize: 22, fontWeight: 600, lineHeight: "30px", ...OUTLINE,
     }}>
@@ -90,6 +90,35 @@ const Words: FC<{ star: string; pulsing?: boolean; color?: string; top?: boolean
       <div>{children}</div>
     </div>
   );
+
+/** The hint slides by once, right to left. Words still being written join at the end. */
+const Caption: FC<{ text: string }> = ({ text }) => {
+  const words = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = words.current;
+    const lane = el?.parentElement;
+    if (!el || !lane) return;
+    const far = 8000; // longer than any hint, so that the speed does not depend on the text
+    const speed = lane.clientWidth / 7; // pixels per second
+    const slide = el.animate(
+      [{ transform: "translateX(0)" }, { transform: `translateX(${-far}px)` }], { duration: far / speed * 1000 });
+    const timer = setInterval(() => {
+      if (el.getBoundingClientRect().right < lane.getBoundingClientRect().left) guide.onHintRead();
+    }, 250);
+    return () => { slide.cancel(); clearInterval(timer); };
+  }, []);
+  return (
+    // The whole lane counts as ours: the words move while a screenshot is being taken.
+    <div className={INK} style={{ position: "absolute", left: 0, right: 0, top: "14%", height: 36 }}>
+      <div ref={words} style={{
+        position: "absolute", left: "100%", whiteSpace: "nowrap", display: "flex", gap: 10, alignItems: "center",
+        color: "#fff", fontSize: 26, fontWeight: 600, lineHeight: "36px", ...OUTLINE,
+      }}>
+        <Star color={ORANGE} />{text}
+      </div>
+    </div>
+  );
+};
 
 const Thinking: FC<{ text?: string }> = ({ text }) => {
   const [word] = useState(() => WORDS[Math.floor(Math.random() * WORDS.length)]);
@@ -143,7 +172,7 @@ const Shape: FC<{ mark: Mark }> = ({ mark: { type, label, x1, y1, x2, y2, step }
 };
 
 export const Overlay: FC = () => {
-  const { phase, hint, marks, looking } = useGuide();
+  const { phase, hint, hintRead, run, marks, looking } = useGuide();
   const root = useRef<HTMLDivElement>(null);
   useEffect(() => {
     guide.inkAreas = () => inkAreas(root.current);
@@ -153,16 +182,15 @@ export const Overlay: FC = () => {
   // Nothing may cover the screenshot, but gamescope only takes one when a new frame
   // arrives, and a still menu never sends any. One faint blinking pixel does.
   if (phase === "capturing") return <Tick />;
-  // Keep the hint away from what it points at.
-  const low = marks.filter((m) => Math.max(m.y1, m.y2) > 0.78).length;
-  const high = marks.filter((m) => Math.min(m.y1, m.y2) < 0.2).length;
+  const caption = hint && !hintRead && (phase === "thinking" || phase === "showing");
   return (
     <div id="skydeck-overlay" ref={root} style={{ position: "fixed", inset: 0, zIndex: 7002, pointerEvents: "none" }}>
       <KeepComposited />
       {looking && <Tick />}
       {marks.map((mark, i) => <Shape key={i} mark={mark} />)}
       {(phase === "listening" || (phase === "thinking" && !hint)) && <Thinking text={hint} />}
-      {hint && phase !== "listening" && <Words star={phase === "error" ? RED : ORANGE} pulsing={phase === "thinking"} top={low > high}>{hint}</Words>}
+      {caption && <Caption key={run} text={hint} />}
+      {phase === "error" && <Words star={RED}>{hint}</Words>}
     </div>
   );
 };

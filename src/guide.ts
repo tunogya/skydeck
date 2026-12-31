@@ -14,7 +14,6 @@ export interface Settings {
   effort: string;
   hotkey: string;
   voice_key: string;
-  duration: number;
   interval: number;
   goals: Record<string, string>;
 }
@@ -29,6 +28,8 @@ export type Area = [number, number, number, number];
 export interface State {
   phase: "idle" | "listening" | "capturing" | "thinking" | "showing" | "error";
   hint: string;
+  hintRead: boolean; // the hint has slid across the screen
+  run: number;
   marks: Mark[];
   seconds?: number;
   auto: boolean;
@@ -51,13 +52,13 @@ const warmUp = callable<[game: string], Answer>("warm_up");
 const stopWorker = callable<[], void>("stop_worker");
 
 export const currentGame = () => Router.MainRunningApp?.display_name ?? "";
-const KEEP_SECONDS = 120; // numbered steps take a while to carry out; a tap still closes them
+const KEEP_SECONDS = 120; // marks stay while the player acts on them; a tap closes them sooner
 const LOOK_MS = 2000; // pause between two looks at the screen
 const MOVING_MS = 8000; // when the picture never settles, ask anyway after this long
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export class Guide {
-  state: State = { phase: "idle", hint: "", marks: [], auto: false, looking: false };
+  state: State = { phase: "idle", hint: "", hintRead: false, run: 0, marks: [], auto: false, looking: false };
   private listeners = new Set<() => void>();
   private hideTimer?: ReturnType<typeof setTimeout>;
   private autoTimer?: ReturnType<typeof setTimeout>;
@@ -160,7 +161,7 @@ export class Guide {
     const run = ++this.run;
     // Our own drawing must be gone before the screenshot is taken.
     const wasVisible = this.state.phase !== "idle";
-    this.set({ phase: "capturing", hint: "", marks: [] });
+    this.set({ phase: "capturing", run, hintRead: false, hint: "", marks: [] });
     if (wasVisible) await sleep(200);
     this.screen = "same" as Screen; // changes while we wait
     let answer: Answer;
@@ -187,8 +188,8 @@ export class Guide {
     // While everything moves, the words still help but the marks would point at the wrong place.
     const marks = this.screen === "moving" ? [] : answer.marks ?? [];
     this.autoAnswer = auto;
-    this.show("showing", answer.hint ?? "", marks, answer.seconds,
-      !auto && marks.some((m) => m.step) ? KEEP_SECONDS : undefined);
+    this.show("showing", answer.hint ?? "", marks, answer.seconds);
+    if (this.state.hintRead) this.onHintRead(); // it was a short one
   };
 
   /** While Claude is thinking, notice that the question is out of date. */
@@ -218,15 +219,22 @@ export class Guide {
     }
   }
 
-  show(phase: "showing" | "error", hint: string, marks: Mark[], seconds?: number, duration = this.state.settings?.duration ?? 12) {
+  show(phase: "showing" | "error", hint: string, marks: Mark[], seconds?: number, duration = KEEP_SECONDS) {
     clearTimeout(this.hideTimer);
     this.set({ phase, hint, marks, seconds });
     this.hideTimer = setTimeout(this.dismiss, duration * 1000);
   }
 
+  /** The hint has left the screen; without marks nothing is left to show. */
+  onHintRead = () => {
+    this.set({ hintRead: true });
+    if (this.state.phase === "showing" && !this.state.marks.length) this.dismiss();
+  };
+
   demo = () => {
     Navigation.CloseSideMenus();
-    this.show("showing", "这是测试图层：文字、圆圈、方框和箭头都应该能看到", [
+    this.set({ run: ++this.run, hintRead: false });
+    this.show("showing", "这是测试图层：字幕滑过后，圆圈、方框和箭头会留在画面上，短按快捷键关闭", [
       { type: "circle", label: "圆圈", x1: 0.12, y1: 0.35, x2: 0.27, y2: 0.6 },
       { type: "box", label: "方框", x1: 0.42, y1: 0.38, x2: 0.6, y2: 0.58 },
       { type: "arrow", label: "箭头", x1: 0.72, y1: 0.65, x2: 0.86, y2: 0.42 },
@@ -274,7 +282,10 @@ export class Guide {
     this.changedSince ||= Date.now();
     // Wait for animations to end, but some games never stand still.
     if (!now.settled && Date.now() - this.changedSince < MOVING_MS) return;
-    if (now.settled && this.state.phase === "showing") this.dismiss();
+    if (now.settled && this.state.phase === "showing") {
+      if (this.state.hintRead) this.dismiss();
+      else this.set({ marks: [] }); // let the sentence finish
+    }
     if (Date.now() - this.lastAsked < (this.state.settings?.interval ?? 30) * 1000) return;
     this.changedSince = 0;
     await this.ask("", true);

@@ -113,10 +113,6 @@ const Panel: FC = () => {
           onChange={(o) => guide.save("effort", o.data)} />
       </PanelSectionRow>
       <PanelSectionRow>
-        <SliderField label="提示显示时间" value={settings.duration} min={4} max={40} step={2} showValue valueSuffix=" 秒"
-          onChange={(v) => guide.save("duration", v)} />
-      </PanelSectionRow>
-      <PanelSectionRow>
         <SliderField label="自动指导间隔" description="两次自动分析之间至少隔这么久" value={settings.interval} min={10} max={120} step={10} showValue valueSuffix=" 秒"
           onChange={(v) => guide.save("interval", v)} />
       </PanelSectionRow>
