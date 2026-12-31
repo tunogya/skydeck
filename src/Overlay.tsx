@@ -118,12 +118,14 @@ const Caption: FC<{ text: string }> = ({ text }) => {
 
 type Mood = "resting" | "listening" | "thinking" | "failed";
 
-/** The crab has one fixed place in a corner. What it has to say stands next to it. */
-const Mascot: FC<{ corner: string; mood: Mood; text: string }> = ({ corner, mood, text }) => {
-  const right = corner.endsWith("right");
+/** The crab has one fixed place at the edge of the screen. What it has to say stands next to it. */
+const Mascot: FC<{ place: string; mood: Mood; text: string }> = ({ place, mood, text }) => {
+  const right = place.endsWith("right");
+  const vertical = place.startsWith("middle") ? { top: "50%", transform: "translateY(-50%)" }
+    : place.startsWith("top") ? { top: 20 } : { bottom: 20 };
   return (
     <div className={INK} style={{
-      position: "absolute", [right ? "right" : "left"]: 20, [corner.startsWith("top") ? "top" : "bottom"]: 20,
+      position: "absolute", [right ? "right" : "left"]: 20, ...vertical,
       display: "flex", flexDirection: right ? "row-reverse" : "row", alignItems: "center", gap: 10, maxWidth: "76%",
       color: mood === "failed" ? "#fff" : ORANGE, fontSize: 22, fontWeight: 600, lineHeight: "30px", ...OUTLINE,
     }}>
@@ -197,7 +199,7 @@ export const Overlay: FC = () => {
       <KeepComposited />
       {tick && <Tick />}
       {marks.map((mark, i) => <Shape key={i} mark={mark} />)}
-      <Mascot corner={settings?.crab ?? "bottom-left"} mood={mood} text={says} />
+      <Mascot place={settings?.crab ?? "middle-left"} mood={mood} text={says} />
       {caption && <Caption key={run} text={hint} />}
     </div>
   );

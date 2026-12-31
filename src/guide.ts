@@ -14,7 +14,7 @@ export interface Settings {
   effort: string;
   hotkey: string;
   voice_key: string;
-  crab: string; // the corner it lives in
+  crab: string; // where it lives: "middle-left" or a corner
   crab_idle: boolean;
   interval: number;
   goals: Record<string, string>;
