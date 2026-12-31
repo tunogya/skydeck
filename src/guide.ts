@@ -3,7 +3,7 @@ import { Navigation, Router } from "@decky/ui";
 import { useEffect, useState } from "react";
 
 export interface Mark {
-  type: "circle" | "box" | "arrow";
+  type: "circle" | "box";
   label: string;
   // fractions of the screen, 0..1
   x1: number; y1: number; x2: number; y2: number;
@@ -234,10 +234,9 @@ export class Guide {
   demo = () => {
     Navigation.CloseSideMenus();
     this.set({ run: ++this.run, hintRead: false });
-    this.show("showing", "这是测试图层：字幕滑过后，圆圈、方框和箭头会留在画面上，短按快捷键关闭", [
+    this.show("showing", "这是测试图层：字幕滑过后，圆圈和方框会留在画面上，短按快捷键关闭", [
       { type: "circle", label: "圆圈", x1: 0.12, y1: 0.35, x2: 0.27, y2: 0.6 },
       { type: "box", label: "方框", x1: 0.42, y1: 0.38, x2: 0.6, y2: 0.58 },
-      { type: "arrow", label: "箭头", x1: 0.72, y1: 0.65, x2: 0.86, y2: 0.42 },
     ]);
   };
 

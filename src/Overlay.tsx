@@ -150,22 +150,6 @@ const Step: FC<{ x: number; y: number; step: number }> = ({ x, y, step }) => (
 );
 
 const Shape: FC<{ mark: Mark }> = ({ mark: { type, label, x1, y1, x2, y2, step } }) => {
-  if (type === "arrow") {
-    const line = { x1: pct(x1), y1: pct(y1), x2: pct(x2), y2: pct(y2), strokeLinecap: "round" as const };
-    return <>
-      <svg style={{ position: "absolute", inset: 0, width: "100%", height: "100%", overflow: "visible" }}>
-        <defs>
-          <marker id="skydeck-tip" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto">
-            <path d="M0 0L10 5L0 10z" fill={COLOR} stroke={EDGE} strokeWidth="0.6" />
-          </marker>
-        </defs>
-        <line className={INK} {...line} stroke={EDGE} strokeWidth={9} />
-        <line {...line} stroke={COLOR} strokeWidth={5} markerEnd="url(#skydeck-tip)" />
-      </svg>
-      {label && <Label x={x1} y={y1 + (y1 > y2 ? 0.015 : -0.05)} text={label} />}
-      {step && <Step x={x1} y={y1} step={step} />}
-    </>;
-  }
   return <>
     <div className={INK} style={{
       position: "absolute", left: pct(x1), top: pct(y1), width: pct(x2 - x1), height: pct(y2 - y1),

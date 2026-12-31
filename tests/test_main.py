@@ -37,9 +37,9 @@ class Unit(unittest.TestCase):
                               '{"type":"star","x1":1,"y1":1,"x2":9,"y2":9},{"type":"box","x1":5}, 3]}\n```', 1280, 800)
         self.assertEqual(r["marks"], [{"type": "circle", "label": "门", "x1": .25, "y1": .5, "x2": .5, "y2": 1}])
 
-    def test_arrow_keeps_direction(self):
-        m = main.parse_answer('{"hint":"","marks":[{"type":"arrow","x1":800,"y1":800,"x2":0,"y2":0}]}', 1600, 800)["marks"][0]
-        self.assertEqual((m["x1"], m["y1"], m["x2"], m["y2"]), (.5, 1, 0, 0))
+    def test_corners_in_any_order(self):
+        m = main.parse_answer('{"hint":"","marks":[{"type":"box","x1":800,"y1":800,"x2":0,"y2":0}]}', 1600, 800)["marks"][0]
+        self.assertEqual((m["x1"], m["y1"], m["x2"], m["y2"]), (0, 0, .5, 1))
 
     def test_bad_answers(self):
         for bad in ("no", "{}", "{oops}", '{"hint":"","marks":[]}'):
