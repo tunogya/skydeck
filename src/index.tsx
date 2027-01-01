@@ -4,7 +4,7 @@ import { FC, useEffect, useRef, useState } from "react";
 import { FaMapSigns } from "react-icons/fa";
 import { version } from "../package.json";
 import { copyText } from "./clipboard";
-import { clearNotes, Coach, CoachId, getCoaches, getNotes, guide, NAMES, State, useGuide } from "./guide";
+import { clearNotes, Coach, CoachId, FOLLOW_UPS, getCoaches, getNotes, guide, NAMES, State, useGuide } from "./guide";
 import { canDrawOverGames, Overlay } from "./Overlay";
 
 const MODELS = [
@@ -110,6 +110,9 @@ const GamePanel: FC<{ state: State }> = ({ state }) => {
         <ButtonItem layout="below" disabled={!question.trim()} onClick={() => guide.askFromMenu(question)}>提问</ButtonItem>
       </PanelSectionRow>
       {lastHint && <PanelSectionRow>{lastHint}{seconds ? `（${seconds} 秒）` : ""}</PanelSectionRow>}
+      {lastHint && Object.entries(FOLLOW_UPS).map(([id, label]) => <PanelSectionRow key={id}>
+        <ButtonItem layout="below" onClick={() => guide.askFromMenu(id)}>{label}</ButtonItem>
+      </PanelSectionRow>)}
       {lastVoices.map((v) => <PanelSectionRow key={v.coach}>{NAMES[v.coach]}：{v.hint}</PanelSectionRow>)}
       <PanelSectionRow>
         <ToggleField label="自动指导" description="画面变化并停稳后自动分析，会持续消耗用量"
