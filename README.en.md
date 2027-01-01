@@ -51,7 +51,7 @@ That address always points to the newest version. You can also download `skydeck
 
 The game receives R5 too. If that clashes, switch to L4, L5 or R4 in the settings.
 
-You can also change the coach, model, thinking effort, automatic interval and the crab's place. For sums or planning, raise the effort to “仔细” (careful): more accurate, but slower.
+You can also change the coach, model, thinking effort, automatic interval and the agent's place. For sums or planning, raise the effort to “仔细” (careful): more accurate, but slower.
 
 ## Privacy and usage
 
@@ -64,7 +64,7 @@ You can also change the coach, model, thinking effort, automatic interval and th
 
 - The AI can misread or miscalculate. Check important choices yourself.
 - An answer takes several seconds, too slow for fast action.
-- While the crab is always shown, the overlay stays on, which may cost a little battery or frame rate. You can turn that off.
+- While the agent's icon is always shown, the overlay stays on, which may cost a little battery or frame rate. You can turn that off.
 - Please don't use it in competitive online games.
 
 ## Development

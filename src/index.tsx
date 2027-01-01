@@ -43,7 +43,6 @@ const Panel: FC = () => {
 
   const codex = settings.coach === "codex";
   const coachName = codex ? "Codex" : "Claude";
-  const mascot = codex ? "Codex 图标" : "小螃蟹";
   // The coach in use stays on the list even when something is wrong with it.
   const coachOptions = (coaches ?? [{ id: settings.coach, name: coachName, state: "ready" } as Coach])
     .filter((c) => c.state === "ready" || c.id === settings.coach).map((c) => ({ data: c.id, label: c.name }));
@@ -101,11 +100,11 @@ const Panel: FC = () => {
           onChange={(o) => guide.save("hotkey", o.data)} />
       </PanelSectionRow>
       <PanelSectionRow>
-        <DropdownItem label={`${mascot}的位置`} rgOptions={PLACES} selectedOption={settings.crab}
+        <DropdownItem label="Agent 的位置" rgOptions={PLACES} selectedOption={settings.crab}
           onChange={(o) => guide.save("crab", o.data)} />
       </PanelSectionRow>
       <PanelSectionRow>
-        <ToggleField label={`一直显示${mascot}`} description="关闭后只在工作时出现。常驻可能略微增加耗电"
+        <ToggleField label="一直显示 Agent" description="关闭后只在工作时出现。常驻可能略微增加耗电"
           checked={settings.crab_idle} onChange={(on) => guide.save("crab_idle", on)} />
       </PanelSectionRow>
       <PanelSectionRow>
