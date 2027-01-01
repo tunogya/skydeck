@@ -49,7 +49,6 @@ const inkAreas = (root: HTMLElement | null): Area[] => {
 };
 
 // While Claude thinks: a busy crab and words from nowhere, straight on the picture.
-const ORANGE = "#ff8a5c";
 const WORDS = [
   "Blorptating", "Quibblifying", "Zorbulating", "Snorfluxing", "Glimmerfuzzing", "Wobbulating",
   "Fnordling", "Skronkifying", "Plinkerating", "Vexulating", "Gribbleweaving", "Thrumbling",
@@ -59,7 +58,7 @@ const WORDS = [
 
 const CLAUDE = "#d97757";
 const RED = "#ff6b6b";
-// No box behind our words: a dark outline keeps them readable on any picture.
+// No box behind the hint and no outline on the crab's own words. The hint has one: it must be readable on any picture.
 const OUTLINE = { WebkitTextStroke: "4px rgba(20,12,8,.85)", paintOrder: "stroke fill" } as const;
 
 // Claude Code's crab on a grid of 18 x 12, one flat colour. The eyes are holes the game shows through.
@@ -161,6 +160,7 @@ type Mood = "resting" | "thinking" | "failed";
 const Mascot: FC<{ place: string; mood: Mood; text: string }> = ({ place, mood, text }) => {
   const right = place.endsWith("right");
   const centre = place === "top-center";
+  const color = mood === "failed" ? RED : CLAUDE; // crab and words are one flat colour
   const horizontal = centre ? { left: "50%", transform: "translateX(-50%)", width: "max-content" }
     : right ? { right: 20 } : { left: 20 };
   const vertical = place.startsWith("middle") ? { top: "50%", transform: "translateY(-50%)" }
@@ -169,9 +169,9 @@ const Mascot: FC<{ place: string; mood: Mood; text: string }> = ({ place, mood, 
     <div className={INK} style={{
       position: "absolute", ...horizontal, ...vertical,
       display: "flex", flexDirection: centre ? "column" : right ? "row-reverse" : "row", alignItems: "center", gap: centre ? 2 : 10, maxWidth: "76%",
-      color: mood === "failed" ? "#fff" : ORANGE, fontSize: 22, fontWeight: 600, lineHeight: "30px", ...OUTLINE,
+      color, fontSize: 22, fontWeight: 600, lineHeight: "30px",
     }}>
-      <Crab color={mood === "failed" ? RED : CLAUDE} mood={mood} />
+      <Crab color={color} mood={mood} />
       {mood === "thinking" ? <Mutter /> : text && <div>{text}</div>}
     </div>
   );
