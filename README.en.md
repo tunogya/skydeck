@@ -18,7 +18,7 @@ Skydeck is a [Decky Loader](https://decky.xyz) plugin. It is not built for one p
 - **Three AIs to choose from**: finds the Claude Code, Codex and Antigravity CLI that are installed and signed in on this Deck. Pick one as your coach.
 - **Several AIs commenting together**: once switched on, every question you ask by hand goes to every AI that is ready. Only the coach draws marks; the others each send a comment on a line of their own, with their icon in front.
 - **Typed questions**: ask something specific from the quick access menu, and the coach answers with the picture in view.
-- **Automatic guidance**: the coach looks again when the picture has changed and settled, which suits turn-based games. You switch it on each time.
+- **Automatic guidance**: looks again when the picture has changed and settled, which suits turn-based games. Off by default. Skydeck turns it off when it detects that you switched games or quit.
 - **The language of the game**: comments, labels and notes are in the language on the game's screen. A picture without text keeps the language used so far in this game, or else that of Steam. A typed question is answered in the language you ask in.
 - **Game notes**: the coach writes down things like your deck, gear and quest for next time. You can read and clear them.
 - **Fitting colours**: words and marks pick colours that stand out from the picture behind them.
@@ -61,7 +61,7 @@ That address always points to the newest version. You can also download `skydeck
 | Input | What happens |
 | --- | --- |
 | Hold R5 | Look at the current picture |
-| Tap R5 | Clear the advice and marks |
+| Tap R5 | Cancel the current analysis and clear the advice and marks. Hold again to ask right away. |
 | Skydeck in the quick access menu | Ask a question, switch automatic guidance, reread the last advice, read the notes, change settings |
 
 The game receives R5 too. If that clashes, choose another button in the settings.
@@ -107,6 +107,7 @@ The menu is in Chinese, so each setting is listed with its name there.
 
 ```bash
 npm ci --legacy-peer-deps
+npm run check     # TypeScript type check
 npm test          # unit tests; LIVE=1 really calls Claude, LIVE=codex or LIVE=antigravity the others
 ./package.sh      # build and pack into out/
 ```

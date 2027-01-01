@@ -1,4 +1,5 @@
 import asyncio, json, os, re, subprocess, sys, tempfile, types, unittest
+from unittest.mock import AsyncMock, patch
 
 TMP = tempfile.mkdtemp()
 events = []
@@ -303,7 +304,7 @@ class Unit(unittest.TestCase):
         async def go():
             p = main.Plugin(); await p._main()
             p.settings, p.notes = {**main.DEFAULTS, "both": True}, {}
-            p.coaches, p.coaches_at = [{"id": c, "name": c, "state": "ready"} for c in main.COACHES], main.time.monotonic()
+            p.coaches = [{"id": c, "name": c, "state": "ready"} for c in main.COACHES]
             real, main.capture = main.capture, fake_capture
             main.decky.DECKY_USER_HOME, old_home = fake_home(claude=FAKE_CLAUDE, codex=FAKE_CODEX), main.decky.DECKY_USER_HOME
             try:
@@ -446,7 +447,7 @@ class Unit(unittest.TestCase):
             p = main.Plugin(); await p._main()
             p.settings, p.notes = {**main.DEFAULTS, "both": True}, {}
             ready = [{"id": c, "name": c, "state": "ready"} for c in ("claude", "codex")]
-            p.coaches, p.coaches_at = [*ready, {"id": "antigravity", "name": "Antigravity", "state": "missing"}], main.time.monotonic()
+            p.coaches = [*ready, {"id": "antigravity", "name": "Antigravity", "state": "missing"}]
             real, main.capture = main.capture, fake_capture
             main.decky.DECKY_USER_HOME, old_home = home, main.decky.DECKY_USER_HOME
             def said(run): return [e[2:] for e in events if e[:2] == ("second", run)]
@@ -468,6 +469,16 @@ class Unit(unittest.TestCase):
                 self.assertFalse([s for s in said(22) if s[3]])
                 self.assertTrue(said(23)[-1][2].startswith("thread 3"))
                 self.assertEqual(p.workers["codex"].proc.pid, pid)
+                # A tap after the coach has finished still stops a slow second voice.
+                mode("slow")
+                await p.analyze("G", "", False, 32)
+                await asyncio.sleep(.2)
+                self.assertFalse(p.busy)
+                self.assertFalse(p.voices["codex"].task.done())
+                await p.cancel(32)
+                await finish()
+                self.assertFalse([s for s in said(32) if s[3]])
+                mode("ok")
                 # its trouble is its own
                 answer = await p.analyze("G", "fail", False, 24); await finish()
                 self.assertIn("hint", answer); self.assertIn("用量已用完", said(24)[-1][4])
@@ -499,6 +510,69 @@ class Unit(unittest.TestCase):
                 main.capture, main.decky.DECKY_USER_HOME = real, old_home
                 await p._unload()
             self.assertTrue(procs); self.assertTrue(all(x.returncode is not None for x in procs))
+        asyncio.run(go())
+
+    def test_coach_cache(self):
+        async def go():
+            p = main.Plugin(); await p._main()
+            try:
+                async def find(key):
+                    return {"state": "missing" if key == "antigravity" else "ready"}
+                with patch.object(main, "find_claude", return_value={"state": "ready"}) as claude, \
+                     patch.object(main, "find_by_starting", side_effect=find) as others:
+                    await asyncio.gather(p.get_coaches(), p.get_coaches(), p.get_coaches())
+                    self.assertEqual(claude.await_count, 1)
+                    self.assertEqual(others.await_count, 2)
+                    self.assertLess(p.coaches_until["antigravity"], p.coaches_until["codex"])
+                    p.coaches_until["antigravity"] = 0
+                    found = await p.get_coaches()
+                    self.assertEqual([c["id"] for c in found], list(main.COACHES))
+                    self.assertEqual(claude.await_count, 1)
+                    self.assertEqual(others.await_count, 3)
+                    others.assert_awaited_with("antigravity")
+            finally:
+                await p._unload()
+        asyncio.run(go())
+
+    def test_cancel_during_capture(self):
+        async def go():
+            p = main.Plugin(); await p._main()
+            async def capture():
+                await p.cancel(71)
+                return b"jpeg", 100, 100, bytes(3 * main.THUMB_W * main.THUMB_H)
+            try:
+                with patch.object(main, "capture", capture), patch.object(p, "_get_worker") as worker:
+                    self.assertEqual(await p.analyze("G", run_id=71), {"cancelled": True})
+                    worker.assert_not_awaited()
+                    self.assertFalse(p.busy)
+            finally:
+                await p._unload()
+        asyncio.run(go())
+
+    def test_unresponsive_interrupt(self):
+        async def go():
+            p = main.Plugin(); await p._main()
+            p.settings = {**main.DEFAULTS}
+            started = asyncio.Event()
+            async def hang(*args):
+                started.set()
+                await asyncio.Future()
+            worker = types.SimpleNamespace(ask=hang, interrupt=AsyncMock(), stop=AsyncMock(), left={}, key=("claude",))
+            p.workers["main"] = worker
+            shot = b"jpeg", 100, 100, bytes(3 * main.THUMB_W * main.THUMB_H)
+            try:
+                with patch.object(main, "capture", return_value=shot), patch.object(p, "_get_worker", return_value=worker), \
+                     patch.object(main, "CANCEL_GRACE", .01):
+                    task = asyncio.create_task(p.analyze("G", run_id=72))
+                    await asyncio.wait_for(started.wait(), 1)
+                    await p.cancel(72)
+                    self.assertEqual(await asyncio.wait_for(task, 1), {"cancelled": True})
+                    worker.interrupt.assert_awaited_once()
+                    worker.stop.assert_awaited_once()
+                    self.assertIsNone(p.worker)
+                    self.assertFalse(p.busy)
+            finally:
+                await p._unload()
         asyncio.run(go())
 
     def test_find_claude(self):

@@ -17,6 +17,7 @@ import decky
 
 SHOT_MAX_W, SHOT_MAX_H = 1280, 800
 ASK_TIMEOUT = 60
+CANCEL_GRACE = 2  # give the CLI time to acknowledge an interrupt before discarding the worker
 THUMB_W, THUMB_H = 64, 40
 CELL_CHANGED = 24  # brightness steps (of 255) before a thumbnail cell counts as different
 CHANGED, SETTLED = 0.08, 0.04  # share of the screen; small idle animations stay below these
@@ -1074,7 +1075,10 @@ class SecondVoice:
         self.task = None
 
     async def cancel(self):
+        if self.cancelled or self.task.done():
+            return
         self.cancelled = True
+        asyncio.get_running_loop().call_later(CANCEL_GRACE, self.task.cancel)
         if self.worker:
             with contextlib.suppress(OSError):  # it may just have died
                 await self.worker.interrupt()
@@ -1092,6 +1096,7 @@ class Plugin:
         self.voices = {}  # by AI, the last question to it
         self.busy = False
         self.asking = None  # the worker that is writing an answer right now
+        self.answer_task = None
         self.cancelled = False
         self.run_id = 0
         self.asked_thumb = self.prev_thumb = None
@@ -1103,7 +1108,7 @@ class Plugin:
         self.left_task = None
         self.left = {coach: {} for coach in COACHES}  # what is known of their plans
         self.langs = {}  # by game: what the coach found its text to be in, so that the language does not jump
-        self.coaches, self.coaches_at = None, 0
+        self.coaches, self.coaches_until = [], {}
         self.coaches_lock = asyncio.Lock()
         self.buttons = Buttons(lambda: self.settings["hotkey"], self._on_button)
         self.buttons.start()
@@ -1162,22 +1167,28 @@ class Plugin:
         return self.settings
 
     # coaches ----------------------------------------------------------------
-    COACHES_KEEP = 3600  # seconds; a look starts both programs, which the game should not notice
+    COACHES_KEEP = 3600  # seconds; checking a signed-in CLI may start a whole new process
+    COACHES_RETRY = 30
 
     async def get_coaches(self):
         """Which AI programs are installed on this Deck and signed in."""
         async with self.coaches_lock:
-            fresh = self.coaches and time.monotonic() - self.coaches_at < self.COACHES_KEEP
-            if not fresh or any(c["state"] != "ready" for c in self.coaches):
-                found = await asyncio.gather(find_claude(), find_by_starting("codex"), find_by_starting("antigravity"),
-                                             return_exceptions=True)
-                self.coaches = []
-                for (key, name), result in zip(COACHES.items(), found):
-                    if isinstance(result, Exception):
-                        decky.logger.error("looking for %s failed: %r", name, result)
-                        result = {"state": "broken", "problem": f"{name} 没有正常响应"}
-                    self.coaches.append({"id": key, "name": name, **result})
-                self.coaches_at = time.monotonic()
+            now = time.monotonic()
+            stale = [key for key in COACHES if now >= self.coaches_until.get(key, 0)]
+            if not stale:
+                return self.coaches
+            found = await asyncio.gather(*(find_claude() if key == "claude" else find_by_starting(key)
+                                           for key in stale), return_exceptions=True)
+            cached = {c["id"]: c for c in self.coaches}
+            for key, result in zip(stale, found):
+                name = COACHES[key]
+                if isinstance(result, Exception):
+                    decky.logger.error("looking for %s failed: %r", name, result)
+                    result = {"state": "broken", "problem": f"{name} 没有正常响应"}
+                cached[key] = {"id": key, "name": name, **result}
+                ttl = self.COACHES_KEEP if result["state"] == "ready" else self.COACHES_RETRY
+                self.coaches_until[key] = time.monotonic() + ttl
+            self.coaches = [cached[key] for key in COACHES]
             return self.coaches
 
     async def _available(self, coach):
@@ -1244,6 +1255,7 @@ class Plugin:
             try:
                 await self._get_worker(game)
             except GuideError as e:
+                self.coaches_until.pop(self.settings["coach"], None)
                 return {"error": str(e)}
         return {}
 
@@ -1278,13 +1290,18 @@ class Plugin:
         return {"changed": changed, "settled": settled}
 
     async def cancel(self, run_id):
-        """The screen moved on: stop writing an answer about the old one."""
-        if self.busy and self.run_id == run_id:
-            self.cancelled = True
-            for voice in self.voices.values():
-                await voice.cancel()
+        """A tap or a change of screen can also arrive after the main coach finished."""
+        if self.run_id != run_id or self.cancelled:
+            return
+        self.cancelled = True
+        voices = self.voices
+        if self.answer_task and not self.answer_task.done():
+            asyncio.get_running_loop().call_later(CANCEL_GRACE, self.answer_task.cancel)
             if self.asking:
-                await self.asking.interrupt()
+                with contextlib.suppress(OSError):
+                    await self.asking.interrupt()
+        for voice in voices.values():
+            await voice.cancel()
 
     def _question(self, game, question, width, height, steam_lang, seat="main"):
         text = [f"Screenshot size: {width}x{height} pixels. Game: {game or 'none, this is the Steam menu'}."]
@@ -1302,19 +1319,26 @@ class Plugin:
         if self.busy:
             return {"busy": True}
         self.busy, self.cancelled, self.run_id = True, False, run_id
+        coach_id = self.settings["coach"]
         started = time.monotonic()
         try:
             before, self.voices = self.voices, {}
             for voice in before.values():
                 await voice.cancel()
+            if self.cancelled:
+                return {"cancelled": True}
             jpeg, width, height, thumb = await capture()
+            if self.cancelled:
+                return {"cancelled": True}
             self.asked_thumb = self.prev_thumb = grey(thumb)
             self.prev_covered = []
             states = {c["id"]: c["state"] for c in self.coaches or []}
             others = [c for c in COACHES if c != self.settings["coach"] and self.settings["both"] and self.settings["captions"] and not auto
                       and states.get(c, "ready") == "ready" and find_program(PROGRAMS[c])]
-            await decky.emit("captured", auto, pick_colors(thumb, self.settings["crab"]), others)
-            for coach in others if not self.cancelled else ():
+            await decky.emit("captured", auto, pick_colors(thumb, self.settings["crab"]), others, run_id)
+            if self.cancelled:
+                return {"cancelled": True}
+            for coach in others:
                 voice = self.voices[coach] = SecondVoice()
                 voice.task = asyncio.create_task(self._ask_second(
                     coach, voice, before.get(coach), run_id, game, question, jpeg, width, height, steam_lang))
@@ -1337,8 +1361,15 @@ class Plugin:
                 seen = (max(width, height),) * 2 if getattr(self.asking, "square", False) else (width, height)
                 return await self.asking.ask(jpeg, self._question(game, question, *seen, steam_lang), on_text)
             name = COACHES[self.settings["coach"]]
-            text = await asyncio.wait_for(ask(), ASK_TIMEOUT)
-            if text is None:
+            self.answer_task = asyncio.create_task(ask())
+            try:
+                text = await asyncio.wait_for(self.answer_task, ASK_TIMEOUT)
+            except asyncio.CancelledError:
+                if not self.cancelled:
+                    raise
+                await self._drop_worker()
+                return {"cancelled": True}
+            if self.cancelled or text is None:
                 return {"cancelled": True}
             answer = parse_answer(text, width, height, name, with_marks)
             color_marks(answer["marks"], thumb)
@@ -1353,7 +1384,7 @@ class Plugin:
             return answer
         except GuideError as e:
             await self._drop_worker()
-            self.coaches_at = -math.inf  # perhaps signed out or removed: look again when the menu opens
+            self.coaches_until.pop(coach_id, None)
             return {"error": str(e)}
         except asyncio.TimeoutError:
             await self._drop_worker()
@@ -1363,9 +1394,10 @@ class Plugin:
             await self._drop_worker()
             return {"error": "出错了，详情见插件日志"}
         finally:
+            self.answer_task = None
             worker, self.asking = self.asking, None
             self.busy = False
-            if worker:
+            if worker and not self.cancelled:
                 self.left_task = asyncio.create_task(self._tell_left(worker))  # the answer need not wait for it
 
     async def _tell_left(self, worker):
@@ -1428,7 +1460,7 @@ class Plugin:
             raise
         except GuideError as e:
             problem = str(e)
-            self.coaches_at = -math.inf
+            self.coaches_until.pop(coach, None)
         except asyncio.TimeoutError:
             problem = f"{name} 等待超时"
         except Exception:

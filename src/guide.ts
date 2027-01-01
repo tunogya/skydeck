@@ -51,6 +51,7 @@ interface Look { changed?: boolean; settled?: boolean; error?: string }
 /** x1, y1, x2, y2 as fractions of the screen */
 export type Area = [number, number, number, number];
 export interface State {
+  game: { id: number; name: string };
   phase: "idle" | "capturing" | "thinking" | "showing" | "error";
   lang: string; // language code of the hint and the labels; empty for our own texts
   hint: string;
@@ -83,7 +84,10 @@ const LANE: Lane = { text: "#ffffff", edge: "#1c0f0a", crab: "#d97757", logo: "#
 const warmUp = callable<[game: string], Answer>("warm_up");
 const stopWorker = callable<[], void>("stop_worker");
 
-export const currentGame = () => Router.MainRunningApp?.display_name ?? "";
+const currentGame = () => {
+  const app = Router.MainRunningApp;
+  return { id: app?.appid ?? 0, name: app?.display_name ?? "" };
+};
 /** Only for a game that shows no text: the coach otherwise reads the language off the screen. */
 const steamLanguage = async (): Promise<string> => {
   try {
@@ -98,13 +102,15 @@ const MOVING_MS = 8000; // when the picture never settles, ask anyway after this
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export class Guide {
-  state: State = { phase: "idle", lang: "", hint: "", lastHint: "", hintRead: false, words: true, run: 0, marks: [], auto: false, looking: false,
+  state: State = { game: currentGame(), phase: "idle", lang: "", hint: "", lastHint: "", hintRead: false, words: true, run: 0, marks: [], auto: false, looking: false,
     others: [], voices: [], lastVoices: [], problems: {}, left: {},
     colors: { crab: "#d97757", logo: "#ffffff", error: "#ff6b6b", lanes: [LANE, LANE, LANE] } };
   private listeners = new Set<() => void>();
   private hideTimer?: ReturnType<typeof setTimeout>;
   private autoTimer?: ReturnType<typeof setTimeout>;
-  private asking = false;
+  private gameTimer?: ReturnType<typeof setInterval>;
+  private asking: "auto" | "manual" | false = false;
+  private pending?: { run: number; answer: Promise<Answer> }; // a dismissed request may still be releasing the backend
   private lastAsked = 0;
   private autoAnswer = false; // the answer on screen came from auto mode
   private changedSince = 0;
@@ -115,6 +121,8 @@ export class Guide {
   private run = 0; // answers to a cancelled run are dropped
 
   start() {
+    this.syncGame();
+    this.gameTimer = setInterval(this.syncGame, 1000);
     addEventListener("captured", this.onCaptured);
     addEventListener("partial", this.onPartial);
     addEventListener("second", this.onSecond);
@@ -124,8 +132,9 @@ export class Guide {
   }
 
   stop() {
-    this.run++;
-    clearTimeout(this.hideTimer);
+    clearInterval(this.gameTimer);
+    this.dismiss();
+    if (this.state.auto) this.setAuto(false);
     clearTimeout(this.autoTimer);
     removeEventListener("captured", this.onCaptured);
     removeEventListener("partial", this.onPartial);
@@ -145,19 +154,36 @@ export class Guide {
     this.listeners.forEach((fn) => fn());
   }
 
-  private onCaptured = (auto: boolean, colors: Colors, others: CoachId[]) => {
+  // Steam may switch apps without ever reporting an empty MainRunningApp.
+  private syncGame = () => {
+    const game = currentGame();
+    if (game.id === this.state.game.id && game.name === this.state.game.name) return false;
+    this.dismiss();
+    if (this.state.auto) this.setAuto(false);
+    this.lastAsked = 0;
+    this.autoAnswer = false;
+    this.set({ game, lastHint: "", seconds: undefined, lastVoices: [], problems: {} });
+    return true;
+  };
+
+  private current(run: number) {
+    return run === this.run && !this.syncGame();
+  }
+
+  private onCaptured = (auto: boolean, colors: Colors, others: CoachId[], run: number) => {
+    if (!this.current(run) || !this.asking) return;
     this.set({ colors, others });
     if (this.state.phase === "capturing") this.set({ phase: auto ? "idle" : "thinking" });
   };
 
   private onPartial = (run: number, lang: string, hint: string, marks: Mark[]) => {
-    if (run !== this.run || !this.asking || this.screen === "replaced") return;
+    if (!this.current(run) || !this.asking || this.screen === "replaced") return;
     this.set({ phase: "thinking", lang, hint, marks: this.screen === "moving" ? [] : marks });
   };
 
   private onSecond = (run: number, coach: CoachId, lang: string, hint: string, done: boolean, problem: string) => {
+    if (!this.current(run) || this.screen === "replaced" || this.state.settings?.captions === false) return;
     if (done) this.set({ problems: { ...this.state.problems, [coach]: problem } });
-    if (run !== this.run || this.screen === "replaced" || this.state.settings?.captions === false) return;
     const rest = (voices: Second[]) => voices.filter((v) => v.coach !== coach);
     const { voices, lastVoices } = this.state;
     const read = voices.some((v) => v.coach === coach && v.read);
@@ -192,7 +218,7 @@ export class Guide {
 
   private onButton = (kind: "hold" | "tap") => {
     if (kind === "hold") this.ask();
-    else if (this.state.phase !== "idle") this.dismiss();
+    else if (this.asking || this.state.phase !== "idle") this.dismiss();
   };
 
   async save<K extends keyof Settings>(key: K, value: Settings[K]) {
@@ -205,22 +231,27 @@ export class Guide {
   }
 
   dismiss = () => {
+    if (this.pending?.run === this.run || this.state.others.length) cancel(this.run).catch(console.error);
     this.run++;
+    this.asking = false;
     clearTimeout(this.hideTimer);
-    this.set({ phase: "idle", hint: "", marks: [], voices: [] });
+    this.set({ phase: "idle", hint: "", marks: [], others: [], voices: [] });
   };
 
   /** From the quick access menu: get the menu off the screen first. */
   askFromMenu = async (question = "") => {
+    const run = this.run;
     Navigation.CloseSideMenus();
     await sleep(700);
-    await this.ask(question);
+    if (this.current(run)) await this.ask(question);
   };
 
   /** `again`: this repeats a question whose screen changed; it is not repeated a second time. */
   ask = async (question = "", auto = false, again = false): Promise<void> => {
+    if (this.syncGame() && (auto || again)) return;
     if (this.asking) return;
-    this.asking = true;
+    if (this.state.others.length) cancel(this.run).catch(console.error);
+    this.asking = auto ? "auto" : "manual";
     this.lastAsked = Date.now();
     clearTimeout(this.hideTimer);
     const run = ++this.run;
@@ -229,19 +260,24 @@ export class Guide {
     const words = this.state.settings?.captions !== false || !!question.trim();
     this.set({ phase: "capturing", run, hintRead: false, words, hint: "", marks: [], others: [], voices: [], lastVoices: [] });
     if (wasVisible) await sleep(200);
-    this.screen = "same" as Screen; // changes while we wait
     let answer: Answer;
     try {
-      const answering = analyze(currentGame(), question, auto, run, await steamLanguage());
+      // Accept a new hold immediately, but don't send it until the old analyze() has finished.
+      if (this.pending) await this.pending.answer.catch(() => {});
+      const language = await steamLanguage();
+      if (!this.current(run)) return;
+      this.screen = "same" as Screen; // changes while we wait
+      this.pending = { run, answer: analyze(this.state.game.name, question, auto, run, language) };
       this.watchScreen(run, !again).catch(console.error);
-      answer = await answering;
+      answer = await this.pending.answer;
     } catch (e) {
       answer = { error: "插件后端没有响应" };
       console.error("[Skydeck]", e);
     } finally {
-      this.asking = false;
+      if (this.pending?.run === run) this.pending = undefined;
+      if (run === this.run) this.asking = false;
     }
-    if (run !== this.run) return;
+    if (!this.current(run)) return;
     if (answer.busy) return this.show("error", "上一次分析还没结束，请稍等", [], undefined, 3);
     if (answer.error) {
       if (auto) this.setAuto(false);
@@ -266,7 +302,7 @@ export class Guide {
 
   /** While the coach is thinking, notice that the question is out of date. */
   private async watchScreen(run: number, mayCancel: boolean) {
-    const current = () => this.asking && run === this.run;
+    const current = () => this.asking && this.current(run);
     while (current()) {
       await sleep(LOOK_MS);
       if (!current() || this.state.phase === "capturing") continue;
@@ -284,7 +320,7 @@ export class Guide {
 
   /** Marks point at things on one picture. Numbered ones stay: each step the player takes changes it. */
   private async dropOldMarks(run: number) {
-    const current = () => run === this.run && this.state.phase === "showing" && this.state.marks.length > 0;
+    const current = () => this.current(run) && this.state.phase === "showing" && this.state.marks.length > 0;
     while (current()) {
       await sleep(LOOK_MS);
       if (!current()) return;
@@ -325,6 +361,7 @@ export class Guide {
   };
 
   demo = () => {
+    this.dismiss();
     Navigation.CloseSideMenus();
     const { marks = true, captions = true, pinned = false } = this.state.settings ?? {};
     this.set({ run: ++this.run, hintRead: !captions, words: captions, others: [], voices: [] });
@@ -336,32 +373,35 @@ export class Guide {
 
   // Auto mode is never saved: it uses up the plan, so it starts off every time.
   setAuto = (auto: boolean) => {
+    if (auto && (this.syncGame() || !this.state.game.name)) return;
     clearTimeout(this.autoTimer);
     this.set({ auto });
     this.changedSince = this.failedLooks = 0;
     if (auto) {
-      warmUp(currentGame()).catch(console.error);
+      warmUp(this.state.game.name).catch(console.error);
       this.autoTimer = setTimeout(this.autoTick, 3000);
     } else {
+      if (this.asking === "auto") this.dismiss();
       stopWorker().catch(console.error);
     }
   };
 
   private autoTick = async () => {
-    if (!currentGame()) return this.setAuto(false);
+    if (!this.state.auto || this.syncGame()) return;
+    const timer = this.autoTimer;
     try {
       // An answer the player asked for stays until it is closed or times out.
       if (!this.asking && (this.state.phase === "idle" || this.autoAnswer)) await this.askIfChanged();
     } catch (e) {
       console.error("[Skydeck]", e);
     }
-    if (this.state.auto) this.autoTimer = setTimeout(this.autoTick, LOOK_MS);
+    if (this.state.auto && timer === this.autoTimer) this.autoTimer = setTimeout(this.autoTick, LOOK_MS);
   };
 
   private async askIfChanged() {
     const run = this.run;
     const now = await this.look();
-    if (!this.state.auto || this.asking || run !== this.run) return;
+    if (!this.state.auto || this.asking || !this.current(run)) return;
     if (now.error) {
       if (++this.failedLooks < 3) return;
       this.setAuto(false);

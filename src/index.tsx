@@ -4,7 +4,7 @@ import { FC, useEffect, useRef, useState } from "react";
 import { FaMapSigns } from "react-icons/fa";
 import { version } from "../package.json";
 import { copyText } from "./clipboard";
-import { clearNotes, Coach, CoachId, currentGame, getCoaches, getNotes, guide, NAMES, useGuide } from "./guide";
+import { clearNotes, Coach, CoachId, getCoaches, getNotes, guide, NAMES, State, useGuide } from "./guide";
 import { canDrawOverGames, Overlay } from "./Overlay";
 
 const MODELS = [
@@ -59,9 +59,13 @@ const Update: FC = () => {
 };
 
 const Panel: FC = () => {
-  const { settings, auto, lastHint, seconds, lastVoices, problems } = useGuide();
+  const state = useGuide();
+  return <GamePanel key={JSON.stringify(state.game)} state={state} />;
+};
+
+const GamePanel: FC<{ state: State }> = ({ state }) => {
+  const { settings, auto, lastHint, seconds, lastVoices, problems, game: { name: game } } = state;
   const [question, setQuestion] = useState("");
-  const game = currentGame();
   const [goal, setGoal] = useState<string>();
   const [notes, setNotes] = useState("");
   const [coaches, setCoaches] = useState<Coach[]>();
@@ -145,7 +149,7 @@ const Panel: FC = () => {
           onBlur={() => goal !== undefined && guide.save("goals", { ...settings.goals, [game]: goal })} />
       </PanelSectionRow>}
       <PanelSectionRow>
-        <DropdownItem label="快捷键" description="长按提问，短按关闭提示" rgOptions={HOTKEYS} selectedOption={settings.hotkey}
+        <DropdownItem label="快捷键" description="长按提问，短按取消分析或关闭提示" rgOptions={HOTKEYS} selectedOption={settings.hotkey}
           onChange={(o) => guide.save("hotkey", o.data)} />
       </PanelSectionRow>
       <PanelSectionRow>

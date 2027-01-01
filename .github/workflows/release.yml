@@ -19,6 +19,7 @@ jobs:
         with:
           node-version: 24
       - run: npm ci --legacy-peer-deps
+      - run: npm run check
       - run: npm test
       - run: ./package.sh
       - name: Publish release

@@ -1,20 +1,21 @@
 {
   "name": "skydeck",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "description": "Claude, Codex or Antigravity looks at your game and draws hints on top of it",
   "type": "module",
   "scripts": {
     "build": "rollup -c",
     "check": "tsc --noEmit",
-    "test": "python3 -m unittest discover -s tests"
+    "test": "python3 -m unittest discover -s tests && node --test tests/guide.test.mjs"
   },
   "license": "BSD-3-Clause",
   "devDependencies": {
     "@decky/rollup": "^1.0.2",
-    "@decky/ui": "^4.11.0",
+    "@decky/ui": "^5.0.4",
     "@fontsource/smiley-sans": "^6.0.3",
     "@types/react": "19.1.1",
     "@types/react-dom": "19.1.1",
+    "@types/react-router": "^5.1.20",
     "@types/webpack": "^5.28.5",
     "rollup": "^4.53.3",
     "typescript": "^5.6.2"

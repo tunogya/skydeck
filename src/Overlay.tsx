@@ -1,7 +1,7 @@
 import * as DeckyUI from "@decky/ui";
 import { CSSProperties, FC, useCallback, useEffect, useRef, useState } from "react";
 import { hintFont, isRightToLeft, loadHintFont, plainFont } from "./font";
-import { Area, CoachId, currentGame, guide, Lane, Left, Mark, useGuide } from "./guide";
+import { Area, CoachId, guide, Lane, Left, Mark, useGuide } from "./guide";
 
 // Steam's own hook that keeps its UI layer composited over the running game.
 // "Notification" is the level toasts use: visible, but the game keeps the input.
@@ -223,16 +223,6 @@ const Mascot: FC<{ coach: CoachId; place: string; mood: Mood; color: string; log
   );
 };
 
-/** Is a game running? Steam has no event for it that we could use here. */
-const useInGame = () => {
-  const [inGame, setInGame] = useState(() => !!currentGame());
-  useEffect(() => {
-    const timer = setInterval(() => setInGame(!!currentGame()), 3000);
-    return () => clearInterval(timer);
-  }, []);
-  return inGame;
-};
-
 const Label: FC<{ x: number; y: number; text: string; lang: string; color: string }> = ({ x, y, text, lang, color }) => (
   <div className={INK} lang={lang || "zh-CN"} style={{
     position: "absolute", left: pct(clamp(x, 0.07, 0.93)), top: pct(clamp(y, 0.01, 0.93)),
@@ -264,8 +254,7 @@ const Shape: FC<{ mark: Mark; lang: string }> = ({ lang, mark: { type, label, x1
 };
 
 export const Overlay: FC = () => {
-  const { phase, lang, hint, hintRead, words, run, marks, colors, looking, settings, others, voices, left } = useGuide();
-  const inGame = useInGame();
+  const { game, phase, lang, hint, hintRead, words, run, marks, colors, looking, settings, others, voices, left } = useGuide();
   const root = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     guide.inkAreas = () => inkAreas(root.current);
@@ -275,7 +264,7 @@ export const Overlay: FC = () => {
     root.current = el;
     if (el) loadHintFont(el.ownerDocument);
   }, []);
-  const atRest = inGame && !!settings?.crab_idle;
+  const atRest = !!game.name && !!settings?.crab_idle;
   const busy = phase === "thinking" || phase === "showing" || phase === "error";
   const mood: Mood = phase === "thinking" ? phase : phase === "error" ? "failed" : "resting";
   const coach = settings?.coach ?? "claude";
