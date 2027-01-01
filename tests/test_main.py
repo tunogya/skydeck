@@ -619,6 +619,7 @@ class Live(unittest.TestCase):
             finally:
                 main.capture = real
             self.assertTrue(answers[0]["hint"]); self.assertEqual(answers[0]["marks"], []); self.assertTrue(answers[1]["marks"])
+        asyncio.run(go())
 
     def test_live_marks(self):
         """Marks sit on the right things in two full screens: a real game and a drawn shop. Four questions, sixteen things."""
