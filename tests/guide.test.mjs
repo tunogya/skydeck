@@ -132,6 +132,22 @@ test("a question delayed by the side menu cannot cross games", async t => {
   assert.equal(requests.length, 0);
 });
 
+test("a typed question survives an old hint expiring while the side menu closes", async t => {
+  const { guide, requests } = setup(t);
+  const first = guide.ask();
+  await nextTurn();
+  requests[0].resolve({ hint: "old" });
+  await first;
+  t.mock.timers.tick(119_700); // the hint stays for 120 s
+  const typed = guide.askFromMenu("typed");
+  t.mock.timers.tick(700);
+  await nextTurn();
+  assert.equal(requests[1]?.question, "typed");
+  requests[1].resolve({ hint: "new" });
+  await typed;
+  assert.equal(guide.state.hint, "new");
+});
+
 test("switching off automatic guidance cancels an automatic request but leaves manual ones alone", async t => {
   const { guide, requests, cancelled, events } = setup(t);
   guide.setAuto(true);

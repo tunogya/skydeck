@@ -240,10 +240,13 @@ export class Guide {
 
   /** From the quick access menu: get the menu off the screen first. */
   askFromMenu = async (question = "") => {
-    const run = this.run;
+    this.syncGame();
+    const { game } = this.state;
     Navigation.CloseSideMenus();
     await sleep(700);
-    if (this.current(run)) await this.ask(question);
+    this.syncGame();
+    // Compare the game, not the run: an old hint that expires meanwhile must not swallow the question.
+    if (this.state.game === game) await this.ask(question);
   };
 
   /** `again`: this repeats a question whose screen changed; it is not repeated a second time. */
