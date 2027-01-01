@@ -1,4 +1,4 @@
-import asyncio, json, os, sys, tempfile, types, unittest
+import asyncio, json, os, re, subprocess, sys, tempfile, types, unittest
 
 TMP = tempfile.mkdtemp()
 events = []
@@ -24,9 +24,9 @@ for line in sys.stdin:
     turn += 1
     text = c[1]["text"]
     if "asks: slow" in text: continue
-    answer = json.dumps({"hint": f"turn {turn} notes " + ("yes" if "N1" in text else "no"), "marks": [], "notes": "N1"})
+    answer = json.dumps({"lang": "fr" if "asks:" in text else "ja", "hint": f"turn {turn} notes " + ("yes" if "N1" in text else "no") + (" so far ja" if "so far: ja" in text else ""), "marks": [], "notes": "N1"})
     out(type="stream_event", event={"type": "message_start"})
-    for part in (answer[:16], answer[16:]):
+    for part in (answer[:30], answer[30:]):
         out(type="stream_event", event={"type": "content_block_delta", "delta": {"type": "text_delta", "text": part}})
     out(type="result", subtype="success", result=answer)
 """
@@ -98,12 +98,18 @@ class Unit(unittest.TestCase):
     def test_partial(self):
         full = '{"hint":"先打\\"痛击\\"\\n再防御","marks":[{"type":"box","label":"a","x1":0,"y1":0,"x2":50,"y2":50,"step":1},{"type":"box","label":"b","x1":50,"y1":0,"x2":100,"y2":50,"step":2}],"notes":"牌组"}'
         seen = [main.parse_partial(full[:i], 100, 100) for i in range(len(full) + 1)]
-        self.assertEqual(seen[0], ("", []))
-        self.assertEqual([len(m) for _, m in seen], sorted(len(m) for _, m in seen))
-        self.assertEqual(seen[-1][0], '先打"痛击"\n再防御')
+        self.assertEqual(seen[0], ("", "", []))
+        self.assertEqual([len(m) for *_, m in seen], sorted(len(m) for *_, m in seen))
+        self.assertEqual(seen[-1][1], '先打"痛击"\n再防御')
         done = main.parse_answer(full, 100, 100)
-        self.assertEqual((seen[-1][1], done["notes"]), (done["marks"], "牌组"))
-        self.assertEqual(main.parse_partial('{"hint":"a\\u4e', 9, 9)[0], "a")
+        self.assertEqual((seen[-1][2], done["notes"]), (done["marks"], "牌组"))
+        self.assertEqual(main.parse_partial('{"hint":"a\\u4e', 9, 9)[1], "a")
+
+    def test_lang(self):
+        self.assertEqual(main.parse_partial('{"lang": "zh-H', 9, 9)[0], "")
+        self.assertEqual(main.parse_partial('{ "lang": "zh-Hant", "hint": "x', 9, 9)[:2], ("zh-Hant", "x"))
+        for given, want in (("pt-BR", "pt-BR"), ("Japanese", ""), ('ja"; x', ""), (None, ""), (3, "")):
+            self.assertEqual(main.parse_answer(json.dumps({"lang": given, "hint": "x"}), 9, 9)["lang"], want)
 
     def test_difference(self):
         w, h = main.THUMB_W, main.THUMB_H
@@ -186,16 +192,18 @@ class Unit(unittest.TestCase):
                 pid = p.worker.proc.pid
                 self.assertEqual((first["hint"], p.notes["G"]), ("turn 1 notes no", "N1"))
                 self.assertNotIn("notes", first)
-                self.assertIn(("partial", 1, "turn 1", []), events)
+                self.assertIn(("partial", 1, "ja", "turn 1", []), events)
                 second = await p.analyze("G", "", False, 2)
-                self.assertEqual(second["hint"], "turn 1 notes yes")  # it forgot turn 1 but has the notes
+                self.assertEqual(second["hint"], "turn 1 notes yes so far ja")  # it forgot turn 1 but has the notes
+                asked = await p.analyze("G", "pourquoi ?", False, 5)
+                self.assertEqual((asked["lang"], p.langs), ("fr", {"G": "ja"}))  # a question does not change the game's language
                 slow = asyncio.create_task(p.analyze("G", "slow", False, 3))
                 await asyncio.sleep(.3)
                 await p.cancel(99)
                 self.assertFalse(p.cancelled)
                 await p.cancel(3)
                 self.assertEqual(await asyncio.wait_for(slow, 3), {"cancelled": True})
-                self.assertEqual((await p.analyze("G", "", False, 4))["hint"], "turn 1 notes yes")
+                self.assertEqual((await p.analyze("G", "", False, 4))["hint"], "turn 1 notes yes so far ja")
                 self.assertEqual(p.worker.proc.pid, pid)
                 self.assertEqual(main.Plugin._load_notes(p), {"G": "N1"})
                 await p.clear_notes("G")
@@ -232,7 +240,7 @@ class Unit(unittest.TestCase):
                 self.assertEqual((codex["state"], codex["models"]), ("ready", [{"id": "see", "name": "See"}]))
                 self.assertEqual((await p.analyze("G", "", False, 11))["hint"], "thread 1 low notes no")
                 pid = p.worker.proc.pid
-                self.assertIn(("partial", 11, "thread 1", []), events)
+                self.assertIn(("partial", 11, "", "thread 1", []), events)
                 self.assertEqual((await p.analyze("G", "", False, 12))["hint"], "thread 2 low notes yes")
                 slow = asyncio.create_task(p.analyze("G", "slow", False, 13))
                 await asyncio.sleep(.3)
@@ -274,8 +282,8 @@ class Unit(unittest.TestCase):
                 mode("ok")
                 self.assertEqual((await p.analyze("G", "", False, 21))["hint"], "turn 1 notes no")
                 await finish()
-                self.assertEqual(said(21)[0], ("codex", "", False, ""))
-                self.assertEqual(said(21)[-1][0], "codex"); self.assertTrue(said(21)[-1][1].startswith("thread 1")); self.assertTrue(said(21)[-1][2])
+                self.assertEqual(said(21)[0], ("codex", "", "", False, ""))
+                self.assertEqual(said(21)[-1][0], "codex"); self.assertTrue(said(21)[-1][2].startswith("thread 1")); self.assertTrue(said(21)[-1][3])
                 pid = p.workers["second"].proc.pid
                 # the coach is done, the second one hangs; the next question ends it and is answered by both
                 mode("slow")
@@ -284,12 +292,12 @@ class Unit(unittest.TestCase):
                 self.assertFalse(p.second.task.done())
                 mode("ok")
                 await p.analyze("G", "", False, 23); await finish()
-                self.assertFalse([s for s in said(22) if s[2]])
-                self.assertTrue(said(23)[-1][1].startswith("thread 3"))
+                self.assertFalse([s for s in said(22) if s[3]])
+                self.assertTrue(said(23)[-1][2].startswith("thread 3"))
                 self.assertEqual(p.workers["second"].proc.pid, pid)
                 # its trouble is its own
                 answer = await p.analyze("G", "fail", False, 24); await finish()
-                self.assertIn("hint", answer); self.assertIn("用量已用完", said(24)[-1][3])
+                self.assertIn("hint", answer); self.assertIn("用量已用完", said(24)[-1][4])
                 # cancelling reaches both
                 both = asyncio.create_task(p.analyze("G", "slow", False, 25)); await asyncio.sleep(.5)
                 await p.cancel(25)
@@ -305,7 +313,7 @@ class Unit(unittest.TestCase):
                 # the coach's trouble does not silence the second one
                 p.coaches = ready; await p.set_setting("coach", "codex"); mode("old")
                 self.assertIn("版本太旧", (await p.analyze("G", "", False, 29))["error"]); await finish()
-                self.assertEqual((said(29)[-1][0], said(29)[-1][2]), ("claude", True)); self.assertTrue(said(29)[-1][1])
+                self.assertEqual((said(29)[-1][0], said(29)[-1][1], said(29)[-1][3]), ("claude", "ja", True)); self.assertTrue(said(29)[-1][2])
                 await p.analyze("G", "", False, 30)
                 procs = [w.proc for w in p.workers.values() if w]
             finally:
@@ -391,6 +399,60 @@ class Live(unittest.TestCase):
                 pid = p.worker.proc.pid
                 await p._unload()
             self.assertFalse(os.path.exists(f"/proc/{pid}"))
+        asyncio.run(go())
+
+    def test_live_language(self):
+        """The answer is in the language of the game, whatever Steam's own language is. Ten short questions."""
+        font = subprocess.check_output(["fc-match", "-f", "%{file}", "Noto Sans CJK SC"], text=True)
+        scenes = {
+            "en": ["Enemy turn in 1", "Goblin  HP 12/40  Intends to attack for 18", "Your HP 15/70   Energy 2", "Strike: deal 12 damage (1)", "Defend: gain 9 block (1)", "End turn"],
+            "ja": ["敵のターンまで 1", "ゴブリン  体力 12/40  18ダメージの攻撃を予定", "あなたの体力 15/70   エナジー 2", "ストライク：12ダメージを与える (1)", "防御：ブロック9を得る (1)", "ターン終了"],
+            "ru": ["Ход врага через 1", "Гоблин  ОЗ 12/40  Готовит атаку на 18", "Ваши ОЗ 15/70   Энергия 2", "Удар: наносит 12 урона (1)", "Защита: даёт 9 блока (1)", "Конец хода"],
+            "zh-Hant": ["敵人回合倒數 1", "哥布林  生命 12/40  準備攻擊，造成 18 點傷害", "你的生命 15/70   能量 2", "打擊：造成 12 點傷害 (1)", "防禦：獲得 9 點格擋 (1)", "結束回合"],
+            "mixed": ["SLAY KNIGHT  v1.2  Early Access", "哥布林  生命 12/40  准备攻击，造成 18 点伤害", "你的生命 15/70   能量 2", "打击：造成 12 点伤害 (1)", "防御：获得 9 点格挡 (1)", "结束回合   Press Start"],
+            "none": [],
+        }
+        scripts = {"en": "[a-z]{3}", "ja": "[ぁ-ヿ]", "ru": "[а-я]{3}", "zh": "[\u4e00-\u9fff]"}
+
+        async def go():
+            p = main.Plugin(); await p._main()
+            p.notes, p.settings = {}, {**main.DEFAULTS, "coach": "codex" if os.environ["LIVE"] == "codex" else "claude"}
+            p._save_notes = lambda game, text: p.notes.__setitem__(game, text)
+            real, wrong = main.capture, []
+
+            async def ask(game, scene, want, question="", steam="schinese"):
+                draw = ["drawbox=x=900:y=250:w=200:h=300:color=red:t=fill"]
+                for i, line in enumerate(scenes[scene]):
+                    with open(f"{TMP}/{i}.txt", "w") as f:
+                        f.write(line)
+                    draw.append(f"drawtext=fontfile={font}:textfile={TMP}/{i}.txt:fontsize=32:fontcolor=white:x=80:y={100 + 100 * i}")
+
+                async def fake_capture():
+                    jpeg = await main.run("/usr/bin/ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=c=0x305030:s=1280x800," + ",".join(draw),
+                                          "-frames:v", "1", "-f", "mjpeg", "-")
+                    return (jpeg, *main.jpeg_size(jpeg), bytes(3 * main.THUMB_W * main.THUMB_H))
+                main.capture = fake_capture
+                r = await p.analyze(game, question, False, 0, steam)
+                labels = [m["label"] for m in r.get("marks", []) if m["label"]]
+                good = r.get("lang", "").split("-")[0] == want.split("-")[0] and re.search(scripts[want.split("-")[0]], r["hint"], re.I)
+                print("ok " if good else "BAD", f"{scene=} {want=} {steam=} {question=}", r.get("lang"), r.get("seconds"), r.get("hint"), labels, r.get("error", ""), "| notes:", p.notes.get(game))
+                if not good:
+                    wrong.append((scene, want))
+            try:
+                await ask("A", "ja", "ja")
+                await ask("A", "none", "ja")  # a picture without words does not change it
+                await ask("A", "ja", "zh", "我应该先防御还是先攻击？为什么？")
+                await ask("A", "ja", "ja")  # nor does a question
+                await ask("A", "en", "en")  # the player switched the game's language
+                await ask("B", "en", "en")
+                await ask("C", "ru", "ru")
+                await ask("D", "zh-Hant", "zh-Hant", steam="english")
+                await ask("E", "mixed", "zh", steam="english")
+                await ask("F", "none", "en", steam="english")
+            finally:
+                main.capture = real
+                await p._unload()
+            self.assertEqual(wrong, [])
         asyncio.run(go())
 
 

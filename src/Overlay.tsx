@@ -1,6 +1,6 @@
 import * as DeckyUI from "@decky/ui";
 import { FC, useCallback, useEffect, useRef, useState } from "react";
-import { HINT_FONT, loadHintFont, PLAIN_FONT } from "./font";
+import { hintFont, isRightToLeft, loadHintFont, plainFont } from "./font";
 import { Area, CoachId, currentGame, guide, Lane, Mark, useGuide } from "./guide";
 
 // Steam's own hook that keeps its UI layer composited over the running game.
@@ -110,29 +110,31 @@ const CodexLogo: FC<{ color: string; mood: Mood }> = ({ color, mood }) => {
   );
 };
 
-/** The hint slides by once, right to left. Words still being written join at the end.
+/** The hint slides by once, right to left, or the other way for a script that runs that way. Words still being written join at the end.
  * With two AIs each has a lane of its own, and its sign in front of the words. It crosses the whole picture, so besides a fitting colour it has an edge. */
-const Caption: FC<{ text: string; lane: 0 | 1; colors: Lane; sign?: CoachId; onRead: () => void }> = (
-  { text, lane: number, colors, sign, onRead }) => {
+const Caption: FC<{ text: string; lang: string; lane: 0 | 1; colors: Lane; sign?: CoachId; onRead: () => void }> = (
+  { text, lang, lane: number, colors, sign, onRead }) => {
+  const rtl = isRightToLeft(lang);
   const words = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const el = words.current;
     const lane = el?.parentElement;
     if (!el || !lane) return;
-    const far = 8000; // longer than any hint, so that the speed does not depend on the text
+    const far = 14000; // longer than any hint, so that the speed does not depend on the text
     const speed = lane.clientWidth / 7; // pixels per second
     const slide = el.animate(
-      [{ transform: "translateX(0)" }, { transform: `translateX(${-far}px)` }], { duration: far / speed * 1000 });
+      [{ transform: "translateX(0)" }, { transform: `translateX(${rtl ? far : -far}px)` }], { duration: far / speed * 1000 });
     const timer = setInterval(() => {
-      if (el.getBoundingClientRect().right < lane.getBoundingClientRect().left) onRead();
+      const [now, all] = [el.getBoundingClientRect(), lane.getBoundingClientRect()];
+      if (rtl ? now.left > all.right : now.right < all.left) onRead();
     }, 250);
     return () => { slide.cancel(); clearInterval(timer); };
-  }, []);
+  }, [rtl]);
   return (
     // The whole lane counts as ours: the words move while a screenshot is being taken.
     <div className={INK} style={{ position: "absolute", left: 0, right: 0, top: number ? "20%" : "14%", height: 36 }}>
-      <div ref={words} lang="zh-CN" style={{
-        position: "absolute", left: "100%", display: "flex", alignItems: "center", gap: 10, whiteSpace: "nowrap", fontFamily: HINT_FONT,
+      <div ref={words} lang={lang || "zh-CN"} dir={rtl ? "rtl" : "ltr"} style={{
+        position: "absolute", [rtl ? "right" : "left"]: "100%", display: "flex", alignItems: "center", gap: 10, whiteSpace: "nowrap", fontFamily: hintFont(lang),
         color: colors.text, fontSize: 29, fontWeight: 400, lineHeight: "36px", WebkitTextStroke: `3px ${colors.edge}d9`, paintOrder: "stroke fill",
       }}>
         {sign === "claude" && <svg width="42" height="28" viewBox="0 0 18 12" shapeRendering="crispEdges" style={{ flexShrink: 0 }}>
@@ -181,11 +183,11 @@ const useInGame = () => {
   return inGame;
 };
 
-const Label: FC<{ x: number; y: number; text: string; color: string }> = ({ x, y, text, color }) => (
-  <div className={INK} style={{
+const Label: FC<{ x: number; y: number; text: string; lang: string; color: string }> = ({ x, y, text, lang, color }) => (
+  <div className={INK} lang={lang || "zh-CN"} style={{
     position: "absolute", left: pct(clamp(x, 0.07, 0.93)), top: pct(clamp(y, 0.01, 0.93)),
     transform: "translateX(-50%)", padding: "2px 8px", borderRadius: 6, whiteSpace: "nowrap",
-    background: color, color: "#111", fontFamily: PLAIN_FONT, fontSize: 17, fontWeight: 700, lineHeight: "24px",
+    background: color, color: "#111", fontFamily: plainFont(lang), fontSize: 17, fontWeight: 700, lineHeight: "24px",
   }}>{text}</div>
 );
 
@@ -198,7 +200,7 @@ const Step: FC<{ x: number; y: number; step: number; color: string }> = ({ x, y,
   }}>{step}</div>
 );
 
-const Shape: FC<{ mark: Mark }> = ({ mark: { type, label, x1, y1, x2, y2, step, color = YELLOW } }) => {
+const Shape: FC<{ mark: Mark; lang: string }> = ({ lang, mark: { type, label, x1, y1, x2, y2, step, color = YELLOW } }) => {
   return <>
     <div className={INK} style={{
       position: "absolute", left: pct(x1), top: pct(y1), width: pct(x2 - x1), height: pct(y2 - y1),
@@ -206,13 +208,13 @@ const Shape: FC<{ mark: Mark }> = ({ mark: { type, label, x1, y1, x2, y2, step, 
       border: `4px solid ${color}`, borderRadius: type === "circle" ? "50%" : 10,
       boxShadow: `0 0 0 2px ${EDGE}, inset 0 0 0 2px ${EDGE}`,
     }} />
-    {label && <Label x={(x1 + x2) / 2} y={y1 > 0.08 ? y1 - 0.06 : y2 + 0.02} text={label} color={color} />}
+    {label && <Label x={(x1 + x2) / 2} y={y1 > 0.08 ? y1 - 0.06 : y2 + 0.02} text={label} lang={lang} color={color} />}
     {step && <Step x={x1} y={y1} step={step} color={color} />}
   </>;
 };
 
 export const Overlay: FC = () => {
-  const { phase, hint, hintRead, run, marks, colors, looking, settings, together, second } = useGuide();
+  const { phase, lang, hint, hintRead, run, marks, colors, looking, settings, together, second } = useGuide();
   const inGame = useInGame();
   const root = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
@@ -238,13 +240,13 @@ export const Overlay: FC = () => {
     <div id="skydeck-overlay" ref={attach} style={{ position: "fixed", inset: 0, zIndex: 7002, pointerEvents: "none" }}>
       <KeepComposited />
       {tick && <Tick />}
-      {marks.map((mark, i) => <Shape key={i} mark={mark} />)}
+      {marks.map((mark, i) => <Shape key={i} mark={mark} lang={lang} />)}
       <Mascot coach={coach} place={settings?.crab ?? "top-center"} mood={mood} logo={colors.logo}
         color={phase === "error" ? colors.error : own}
         text={phase === "error" ? hint : ""} />
-      {caption && <Caption key={run} text={hint} lane={0} colors={colors.lanes[0]} sign={together ? coach : undefined} onRead={guide.onHintRead} />}
+      {caption && <Caption key={run} text={hint} lang={lang} lane={0} colors={colors.lanes[0]} sign={together ? coach : undefined} onRead={guide.onHintRead} />}
       {second?.hint && !second.read && busy &&
-        <Caption key={`${run} second`} text={second.hint} lane={1} colors={colors.lanes[1]} sign={second.coach} onRead={guide.onSecondRead} />}
+        <Caption key={`${run} second`} text={second.hint} lang={second.lang} lane={1} colors={colors.lanes[1]} sign={second.coach} onRead={guide.onSecondRead} />}
     </div>
   );
 };

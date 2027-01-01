@@ -30,7 +30,7 @@ export interface Settings {
   goals: Record<string, string>;
 }
 interface Answer {
-  hint?: string; marks?: Mark[]; seconds?: number;
+  lang?: string; hint?: string; marks?: Mark[]; seconds?: number;
   error?: string; busy?: boolean; cancelled?: boolean;
 }
 /** Chosen by the backend to stand out from what is behind the words on the last screenshot. */
@@ -38,13 +38,14 @@ export interface Colors { crab: string; logo: string; error: string; lanes: [Lan
 /** One for each of the two captions. */
 export interface Lane { text: string; edge: string; crab: string; logo: string }
 /** What the AI that is not the main coach has to say. */
-export interface Second { coach: CoachId; hint: string; done: boolean; read: boolean }
+export interface Second { coach: CoachId; lang: string; hint: string; done: boolean; read: boolean }
 type Screen = "same" | "moving" | "replaced";
 interface Look { changed?: boolean; settled?: boolean; error?: string }
 /** x1, y1, x2, y2 as fractions of the screen */
 export type Area = [number, number, number, number];
 export interface State {
   phase: "idle" | "capturing" | "thinking" | "showing" | "error";
+  lang: string; // language code of the hint and the labels; empty for our own texts
   hint: string;
   lastHint: string; // stays readable in the quick access menu
   hintRead: boolean; // the hint has slid across the screen
@@ -63,7 +64,7 @@ export interface State {
 
 const getSettings = callable<[], Settings>("get_settings");
 const setSetting = callable<[key: string, value: unknown], Settings>("set_setting");
-const analyze = callable<[game: string, question: string, auto: boolean, run: number], Answer>("analyze");
+const analyze = callable<[game: string, question: string, auto: boolean, run: number, steamLang: string], Answer>("analyze");
 const look = callable<[covered: Area[]], Look>("look");
 const cancel = callable<[run: number], void>("cancel");
 export const getCoaches = callable<[], Coach[]>("get_coaches");
@@ -74,13 +75,21 @@ const warmUp = callable<[game: string], Answer>("warm_up");
 const stopWorker = callable<[], void>("stop_worker");
 
 export const currentGame = () => Router.MainRunningApp?.display_name ?? "";
+/** Only for a game that shows no text: the coach otherwise reads the language off the screen. */
+const steamLanguage = async (): Promise<string> => {
+  try {
+    return (await SteamClient.Settings.GetCurrentLanguage()) || "schinese";
+  } catch {
+    return "schinese"; // like the menu
+  }
+};
 const KEEP_SECONDS = 120; // marks stay while the player acts on them; a tap closes them sooner
 const LOOK_MS = 2000; // pause between two looks at the screen
 const MOVING_MS = 8000; // when the picture never settles, ask anyway after this long
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export class Guide {
-  state: State = { phase: "idle", hint: "", lastHint: "", hintRead: false, run: 0, marks: [], auto: false, looking: false,
+  state: State = { phase: "idle", lang: "", hint: "", lastHint: "", hintRead: false, run: 0, marks: [], auto: false, looking: false,
     together: false, secondProblem: "",
     colors: { crab: "#d97757", logo: "#ffffff", error: "#ff6b6b", lanes: [LANE, LANE] } };
   private listeners = new Set<() => void>();
@@ -130,15 +139,15 @@ export class Guide {
     if (this.state.phase === "capturing") this.set({ phase: auto ? "idle" : "thinking" });
   };
 
-  private onPartial = (run: number, hint: string, marks: Mark[]) => {
+  private onPartial = (run: number, lang: string, hint: string, marks: Mark[]) => {
     if (run !== this.run || !this.asking || this.screen === "replaced") return;
-    this.set({ phase: "thinking", hint, marks: this.screen === "moving" ? [] : marks });
+    this.set({ phase: "thinking", lang, hint, marks: this.screen === "moving" ? [] : marks });
   };
 
-  private onSecond = (run: number, coach: CoachId, hint: string, done: boolean, problem: string) => {
+  private onSecond = (run: number, coach: CoachId, lang: string, hint: string, done: boolean, problem: string) => {
     if (done) this.set({ secondProblem: problem });
     if (run !== this.run || this.screen === "replaced") return;
-    const second = done && !hint ? undefined : { coach, hint, done, read: !!this.state.second?.read };
+    const second = done && !hint ? undefined : { coach, lang, hint, done, read: !!this.state.second?.read };
     this.set({ second, ...(second?.done ? { lastSecond: second } : {}) });
     this.rest();
   };
@@ -196,7 +205,7 @@ export class Guide {
     this.screen = "same" as Screen; // changes while we wait
     let answer: Answer;
     try {
-      const answering = analyze(currentGame(), question, auto, run);
+      const answering = analyze(currentGame(), question, auto, run, await steamLanguage());
       this.watchScreen(run, !again).catch(console.error);
       answer = await answering;
     } catch (e) {
@@ -219,7 +228,7 @@ export class Guide {
     const marks = this.screen === "moving" ? [] : answer.marks ?? [];
     this.autoAnswer = auto;
     this.set({ lastHint: answer.hint ?? "" });
-    this.show("showing", answer.hint ?? "", marks, answer.seconds);
+    this.show("showing", answer.hint ?? "", marks, answer.seconds, KEEP_SECONDS, answer.lang);
     if (!auto && marks.length && !marks.some((m) => m.step)) this.dropOldMarks(run).catch(console.error);
     if (this.state.hintRead) this.onHintRead(); // it was a short one
   };
@@ -266,9 +275,9 @@ export class Guide {
     }
   }
 
-  show(phase: "showing" | "error", hint: string, marks: Mark[], seconds?: number, duration = KEEP_SECONDS) {
+  show(phase: "showing" | "error", hint: string, marks: Mark[], seconds?: number, duration = KEEP_SECONDS, lang = "") {
     clearTimeout(this.hideTimer);
-    this.set({ phase, hint, marks, seconds });
+    this.set({ phase, lang, hint, marks, seconds });
     this.hideTimer = setTimeout(phase === "error" ? this.endError : this.dismiss, duration * 1000);
   }
 

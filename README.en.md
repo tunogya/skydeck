@@ -15,6 +15,7 @@ Skydeck is a [Decky Loader](https://decky.xyz) plugin. It is not built for one p
 - **Choose your coach**: finds the Claude Code and Codex that are installed and signed in on this Deck. Switch in the settings; Claude is the default.
 - **Advice from the screen**: hold R5 and the coach looks at the current picture. The advice slides across once, like a livestream comment. Circles, boxes and step numbers stay until you tap R5, for two minutes at most. Marks without a number go away when the picture changes.
 - **Two AIs commenting together**: once switched on in the settings, every question you ask by hand goes to both Claude and Codex. Only the coach draws marks; the other one sends a comment on the line below, each with its own icon. Off by default, because it uses the allowance of both.
+- **The language of the game**: comments, labels and notes are in the language on the game's screen, with nothing to set. A picture without text keeps the language used so far in this game, or else that of Steam. A typed question is answered in the language you ask in.
 - **Typed questions**: ask something specific from the quick access menu, and the coach answers with the picture in view.
 - **Automatic guidance**: looks again when the picture has changed and settled, which suits turn-based games. Off by default.
 - **Game notes**: the coach writes down things like your deck, gear and quest for next time. You can read and clear them.
@@ -29,7 +30,7 @@ The plugin only looks at the picture. It does not touch the game's process or pl
 - [Decky Loader](https://github.com/SteamDeckHomebrew/decky-loader) 4.x
 - At least one of these, installed and signed in: [Claude Code](https://code.claude.com/docs), or the [Codex CLI](https://learn.chatgpt.com/docs/codex/cli) (developed against 0.180.0; a version that is too old asks you to update). Every look uses the allowance of the account you chose
 
-The interface and the advice are in Simplified Chinese only for now.
+The advice follows the language of the game. The menu and error messages are in Simplified Chinese only for now.
 
 ## Install
 
