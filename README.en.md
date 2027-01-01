@@ -8,12 +8,13 @@ Skydeck is a [Decky Loader](https://decky.xyz) plugin. It is not built for one p
 
 ![Concept picture: a fight in Slay the Spire 2. Claude numbers two cards in playing order, and Claude, Codex and Grok each send a comment](docs/concept.jpg)
 
-> **This is a concept picture, not a real capture.** The plugin has one coach at a time, Claude or Codex; the boxes, numbers and crab look like the existing feature. Several AIs commenting at once, and Grok, are just an idea and do not exist yet. All text in the picture is made up. Claude's line says: play the power first, then defend, to block the 4 damage.
+> **This is a concept picture, not a real capture.** The boxes, numbers and crab, and Claude and Codex commenting together, look like the existing features. Grok is just an idea and does not exist yet. All text in the picture is made up. Claude's line says: play the power first, then defend, to block the 4 damage.
 
 ## What it does
 
 - **Choose your coach**: finds the Claude Code and Codex that are installed and signed in on this Deck. Switch in the settings; Claude is the default.
 - **Advice from the screen**: hold R5 and the coach looks at the current picture. The advice slides across once, like a livestream comment. Circles, boxes and step numbers stay until you tap R5, for two minutes at most. Marks without a number go away when the picture changes.
+- **Two AIs commenting together**: once switched on in the settings, every question you ask by hand goes to both Claude and Codex. Only the coach draws marks; the other one sends a comment on the line below, each with its own icon. Off by default, because it uses the allowance of both.
 - **Typed questions**: ask something specific from the quick access menu, and the coach answers with the picture in view.
 - **Automatic guidance**: looks again when the picture has changed and settled, which suits turn-based games. Off by default.
 - **Game notes**: the coach writes down things like your deck, gear and quest for next time. You can read and clear them.
@@ -55,7 +56,7 @@ You can also change the coach, model, thinking effort, automatic interval and th
 
 ## Privacy and usage
 
-- Each look sends **one screenshot**, your question, and this game's goal and notes to the current coach: Claude (Anthropic) or Codex (OpenAI). Any chat or names on the screen go with it.
+- Each look sends **one screenshot**, your question, and this game's goal and notes to the current coach: Claude (Anthropic) or Codex (OpenAI). With two AIs commenting together, questions you ask by hand go to both. Any chat or names on the screen go with it.
 - The coach can only look and answer. It cannot run commands or read or write files.
 - Local screenshots are deleted after use. Notes and settings are kept on the Deck. Only this game's notes and goal are sent, and only with a look.
 - Automatic guidance compares pictures on the Deck and asks only after a change, but it still keeps using your allowance.
@@ -64,6 +65,7 @@ You can also change the coach, model, thinking effort, automatic interval and th
 
 - The AI can misread or miscalculate. Check important choices yourself.
 - An answer takes several seconds, too slow for fast action.
+- With two AIs commenting together, two programs run at the same time. The effect on the frame rate has not been measured yet.
 - While the agent's icon is always shown, the overlay stays on, which may cost a little battery or frame rate. You can turn that off.
 - Please don't use it in competitive online games.
 

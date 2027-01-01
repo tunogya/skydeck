@@ -45,13 +45,14 @@ for line in sys.stdin:
     elif m["method"] == "account/read": reply(account=None if mode == "out" else {"type": "chatgpt"}, requiresOpenaiAuth=True)
     elif m["method"] == "model/list": reply(data=[{"model": "see", "displayName": "See", "inputModalities": ["text", "image"]}, {"model": "blind", "inputModalities": ["text"]}])
     elif m["method"] == "thread/start":
-        assert p["ephemeral"] and p["environments"] == [] and p["isolatedDynamicTools"] and "crab" not in p["developerInstructions"]
+        assert p["ephemeral"] and p["environments"] == [] and p["isolatedDynamicTools"] and ("crab" in p["developerInstructions"]) == ("second voice" in p["developerInstructions"])
         threads += 1; reply(thread={"id": f"t{threads}"}, **({} if mode == "old" else {"isolatedDynamicTools": True}))
     elif m["method"] == "thread/unsubscribe": assert p["threadId"] == f"t{threads}"; reply()
     elif m["method"] == "turn/start":
         assert p["threadId"] == f"t{threads}" and p["input"][0]["url"].startswith("data:image/jpeg;base64,")
         turns += 1; text = p["input"][1]["text"]; reply(turn={"id": f"u{turns}"})
-        if "asks: slow" in text: continue
+        mode = open(os.path.join(os.path.dirname(sys.argv[0]), "mode")).read()
+        if "asks: slow" in text or mode == "slow": continue
         if "asks: fail" in text: done("failed", {"message": "no", "codexErrorInfo": "usageLimitExceeded"}); continue
         out(id=900, method="item/commandExecution/requestApproval", params={})
         assert "error" in json.loads(sys.stdin.readline())
@@ -124,12 +125,15 @@ class Unit(unittest.TestCase):
             a, b = sorted((main.luminance(*bytes.fromhex(color[1:])), main.luminance(*rgb)))
             return (b + .05) / (a + .05)
         for rgb in ((0, 0, 0), (255, 255, 255), (190, 230, 255), (217, 119, 87), (255, 107, 107), (128, 128, 128), (255, 210, 60), (40, 70, 85)):
-            for name, color in main.pick_colors(plain(*rgb), "top-center").items():
+            colors = main.pick_colors(plain(*rgb), "top-center")
+            lanes = colors.pop("lanes")
+            for name, color in [*colors.items(), *lanes[0].items(), *lanes[1].items()]:
                 if name != "edge":
                     self.assertGreaterEqual(contrast(color, rgb), main.READABLE, (name, color, rgb))
         dark = main.pick_colors(plain(0, 0, 0), "top-center")
-        self.assertEqual(dark, {"crab": "#d97757", "logo": "#ffffff", "error": "#ff6b6b", "hint": "#ffffff", "edge": "#1c0f0a"})
-        self.assertEqual(main.pick_colors(plain(255, 255, 255), "top-center")["hint"], "#1c0f0a")
+        self.assertEqual(dark, {"crab": "#d97757", "logo": "#ffffff", "error": "#ff6b6b",
+                                "lanes": [{"text": "#ffffff", "edge": "#1c0f0a", "crab": "#d97757", "logo": "#ffffff"}] * 2})
+        self.assertEqual(main.pick_colors(plain(255, 255, 255), "top-center")["lanes"][0]["text"], "#1c0f0a")
         half = bytes(3 * main.THUMB_W * 20) + b"\xff" * (3 * main.THUMB_W * 20)  # dark above, bright below
         self.assertNotEqual(main.pick_colors(half, "top-left")["error"], main.pick_colors(half, "bottom-left")["error"])
         self.assertEqual(len(main.grey(half)), main.THUMB_W * main.THUMB_H)
@@ -245,6 +249,69 @@ class Unit(unittest.TestCase):
             finally:
                 main.capture, main.decky.DECKY_USER_HOME = real, old_home
                 await p._unload()
+        asyncio.run(go())
+
+    def test_second_voice(self):
+        """Both are asked at once; the second one's trouble or slowness never touches the coach's answer."""
+        home = fake_home(claude=FAKE_CLAUDE, codex=FAKE_CODEX)
+        def mode(text):
+            with open(home + "/.local/bin/mode", "w") as f:
+                f.write(text)
+
+        async def fake_capture():
+            return b"jpeg", 100, 100, bytes(3 * main.THUMB_W * main.THUMB_H)
+
+        async def go():
+            p = main.Plugin(); await p._main()
+            p.settings, p.notes = {**main.DEFAULTS, "both": True}, {}
+            ready = [{"id": c, "name": c, "state": "ready"} for c in main.COACHES]
+            p.coaches, p.coaches_at = ready, main.time.monotonic()
+            real, main.capture = main.capture, fake_capture
+            main.decky.DECKY_USER_HOME, old_home = home, main.decky.DECKY_USER_HOME
+            def said(run): return [e[2:] for e in events if e[:2] == ("second", run)]
+            async def finish(): await asyncio.wait_for(asyncio.shield(p.second.task), 5)
+            try:
+                mode("ok")
+                self.assertEqual((await p.analyze("G", "", False, 21))["hint"], "turn 1 notes no")
+                await finish()
+                self.assertEqual(said(21)[0], ("codex", "", False, ""))
+                self.assertEqual(said(21)[-1][0], "codex"); self.assertTrue(said(21)[-1][1].startswith("thread 1")); self.assertTrue(said(21)[-1][2])
+                pid = p.workers["second"].proc.pid
+                # the coach is done, the second one hangs; the next question ends it and is answered by both
+                mode("slow")
+                await p.analyze("G", "", False, 22)
+                await asyncio.sleep(.2)
+                self.assertFalse(p.second.task.done())
+                mode("ok")
+                await p.analyze("G", "", False, 23); await finish()
+                self.assertFalse([s for s in said(22) if s[2]])
+                self.assertTrue(said(23)[-1][1].startswith("thread 3"))
+                self.assertEqual(p.workers["second"].proc.pid, pid)
+                # its trouble is its own
+                answer = await p.analyze("G", "fail", False, 24); await finish()
+                self.assertIn("hint", answer); self.assertIn("用量已用完", said(24)[-1][3])
+                # cancelling reaches both
+                both = asyncio.create_task(p.analyze("G", "slow", False, 25)); await asyncio.sleep(.5)
+                await p.cancel(25)
+                self.assertEqual(await asyncio.wait_for(both, 3), {"cancelled": True}); await finish()
+                # not in auto mode, not when switched off, not when it is not ready
+                await p.analyze("G", "", True, 26)
+                await p.set_setting("both", False); self.assertIsNone(p.workers["second"])
+                await p.analyze("G", "", False, 27)
+                p.settings = {**p.settings, "both": True}
+                p.coaches = [ready[0], {**ready[1], "state": "signed_out"}]
+                await p.analyze("G", "", False, 28)
+                self.assertEqual((said(26), said(27), said(28)), ([], [], []))
+                # the coach's trouble does not silence the second one
+                p.coaches = ready; await p.set_setting("coach", "codex"); mode("old")
+                self.assertIn("版本太旧", (await p.analyze("G", "", False, 29))["error"]); await finish()
+                self.assertEqual((said(29)[-1][0], said(29)[-1][2]), ("claude", True)); self.assertTrue(said(29)[-1][1])
+                await p.analyze("G", "", False, 30)
+                procs = [w.proc for w in p.workers.values() if w]
+            finally:
+                main.capture, main.decky.DECKY_USER_HOME = real, old_home
+                await p._unload()
+            self.assertTrue(procs); self.assertTrue(all(x.returncode is not None for x in procs))
         asyncio.run(go())
 
     def test_find_claude(self):

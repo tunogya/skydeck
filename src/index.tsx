@@ -58,7 +58,7 @@ const Update: FC = () => {
 };
 
 const Panel: FC = () => {
-  const { settings, auto, lastHint, seconds } = useGuide();
+  const { settings, auto, lastHint, seconds, lastSecond, secondProblem } = useGuide();
   const [question, setQuestion] = useState("");
   const game = currentGame();
   const [goal, setGoal] = useState<string>();
@@ -80,6 +80,17 @@ const Panel: FC = () => {
       ? [{ data: settings.codex_model, label: settings.codex_model }] : []),
   ];
 
+  const canBoth = coaches?.every((c) => c.state === "ready");
+  const both = canBoth && settings.both;
+  const claudeModel = <PanelSectionRow key="claude">
+    <DropdownItem label={both ? "Claude 模型" : "模型"} rgOptions={MODELS} selectedOption={settings.model}
+      onChange={(o) => guide.save("model", o.data)} />
+  </PanelSectionRow>;
+  const codexModel = <PanelSectionRow key="codex">
+    <DropdownItem label={both ? "Codex 模型" : "模型"} rgOptions={codexOptions} selectedOption={settings.codex_model}
+      onChange={(o) => guide.save("codex_model", o.data)} />
+  </PanelSectionRow>;
+
   return <>
     <PanelSection title={game || "没有运行中的游戏"}>
       {!canDrawOverGames && <PanelSectionRow>当前 Steam 版本里没找到图层接口，提示可能无法显示在游戏上。</PanelSectionRow>}
@@ -91,6 +102,7 @@ const Panel: FC = () => {
         <ButtonItem layout="below" disabled={!question.trim()} onClick={() => guide.askFromMenu(question)}>提问</ButtonItem>
       </PanelSectionRow>
       {lastHint && <PanelSectionRow>{lastHint}{seconds ? `（${seconds} 秒）` : ""}</PanelSectionRow>}
+      {lastSecond && <PanelSectionRow>{lastSecond.coach === "codex" ? "Codex" : "Claude"}：{lastSecond.hint}</PanelSectionRow>}
       <PanelSectionRow>
         <ToggleField label="自动指导" description="画面变化并停稳后自动分析，会持续消耗用量"
           checked={auto} disabled={!game} onChange={guide.setAuto} />
@@ -110,13 +122,14 @@ const Panel: FC = () => {
           description={<>{coaches ? coaches.map((c) => <div key={c.id}>{coachStatus(c)}</div>) : "正在检测已安装的 AI…"}</>}
           onChange={(o) => guide.save("coach", o.data)} />
       </PanelSectionRow>
-      <PanelSectionRow>
-        {codex
-          ? <DropdownItem key="codex" label="模型" rgOptions={codexOptions} selectedOption={settings.codex_model}
-            onChange={(o) => guide.save("codex_model", o.data)} />
-          : <DropdownItem key="claude" label="模型" rgOptions={MODELS} selectedOption={settings.model}
-            onChange={(o) => guide.save("model", o.data)} />}
-      </PanelSectionRow>
+      {canBoth && <PanelSectionRow>
+        <ToggleField label="两个 AI 一起发弹幕" checked={settings.both} onChange={(on) => guide.save("both", on)}
+          description={<>
+            <div>手动提问时两边都问，同时消耗两边的用量。圈注只由主教练画</div>
+            {settings.both && secondProblem && <div>上次没发出来：{secondProblem}</div>}
+          </>} />
+      </PanelSectionRow>}
+      {both ? (codex ? [codexModel, claudeModel] : [claudeModel, codexModel]) : codex ? codexModel : claudeModel}
       {game && <PanelSectionRow>
         <TextField label="我在这个游戏里的目标" value={goal ?? settings.goals[game] ?? ""}
           onChange={(e) => setGoal(e.target.value)}
