@@ -75,7 +75,7 @@ assert "excludeDefaultComponents: true" in agent and '"lang"' in agent and os.li
 def out(**k): print(json.dumps({"jsonrpc": "2.0", **k}), flush=True)
 mode = open(os.path.join(os.path.dirname(sys.argv[0]), "mode")).read()
 sessions, effort, waiting = 0, None, None
-def options(): return [{"id": "model", "options": [{"value": "see", "name": "See"}]}, {"id": "thought_level", "options": [{"value": "low"}]}]
+def options(): return [{"id": "model", "currentValue": "gemini-see", "options": [{"value": "see", "name": "See"}]}, {"id": "thought_level", "options": [{"value": "low"}]}]
 def say(text, **k): out(method="session/update", params={"update": {"sessionUpdate": "agent_message_chunk", "messageId": "a", "content": {"type": "text", "text": text}}})
 for line in sys.stdin:
     m = json.loads(line); p = m.get("params", {})
@@ -88,6 +88,9 @@ for line in sys.stdin:
     elif m["method"] == "session/close": reply()
     elif m["method"] == "session/set_config_option": effort = p["value"]; reply(configOptions=options())
     elif m["method"] == "session/prompt":
+        if p["prompt"][0].get("text") == "/usage":
+            say("### Session\n- Context: 0 / 1048576 tokens (0%)\n\n### Quota\n- **Gemini Models**\n  - Weekly Limit Remaining: 95% (resets 2027-01-08 17:00 +07)\n- **Claude and GPT Models**\n  - Weekly Limit Remaining: 7% (resets 2027-01-08 17:00 +07)")
+            reply(stopReason="end_turn"); continue
         assert p["sessionId"] == f"s{sessions}" and p["prompt"][0]["mimeType"] == "image/jpeg"
         os.makedirs(own + f"/antigravity-cli/brain/s{sessions}"); open(own + f"/antigravity-cli/brain/s{sessions}/a.jpg", "w").close()
         text = p["prompt"][1]["text"]
@@ -232,7 +235,7 @@ class Unit(unittest.TestCase):
                 self.assertEqual((first["hint"], p.notes["G"]), ("turn 1 notes no", "N1"))
                 self.assertNotIn("notes", first)
                 self.assertIn(("partial", 1, "ja", "turn 1", []), events)
-                self.assertIn(("left", "claude", [[12, 9], [50, 99]]), events)
+                await p.left_task; self.assertIn(("left", "claude", [[12, 9], [50, 99]]), events)
                 second = await p.analyze("G", "", False, 2)
                 self.assertEqual(second["hint"], "turn 1 notes yes so far ja")  # it forgot turn 1 but has the notes
                 asked = await p.analyze("G", "pourquoi ?", False, 5)
@@ -281,7 +284,7 @@ class Unit(unittest.TestCase):
                 self.assertEqual((await p.analyze("G", "", False, 11))["hint"], "thread 1 low notes no")
                 pid = p.worker.proc.pid
                 self.assertIn(("partial", 11, "", "thread 1", []), events)
-                self.assertIn(("left", "codex", [[10, 9]]), events)
+                await p.left_task; self.assertIn(("left", "codex", [[10, 9]]), events)
                 self.assertEqual((await p.analyze("G", "", False, 12))["hint"], "thread 2 low notes yes")
                 slow = asyncio.create_task(p.analyze("G", "slow", False, 13))
                 await asyncio.sleep(.3)
@@ -330,6 +333,8 @@ class Unit(unittest.TestCase):
                 self.assertTrue([e for e in events if e[:3] == ("partial", 41, "ja")])
                 pid = p.worker.proc.pid
                 self.assertEqual(os.readlink(p.worker.folder + "/gemini/antigravity-cli/antigravity-oauth-token"), sign_in)
+                await p.left_task
+                self.assertIn(("left", "antigravity", [[95, 1799402400]]), events)
                 self.assertEqual((await p.analyze("G", "", False, 42))["hint"], "session 2 low notes yes")
                 slow = asyncio.create_task(p.analyze("G", "slow", False, 43))
                 await asyncio.sleep(.3)
@@ -494,6 +499,7 @@ class Live(unittest.TestCase):
                 first = p.worker
                 for _ in range(2):
                     r = await p.analyze("Test", "红色的门在哪里？请圈出来")
+                    await p.left_task
                     print(r, "left:", p.left)
                     m = r["marks"][0]
                     for k, want in (("x1", 900/1280), ("y1", .25), ("x2", 1100/1280), ("y2", .75)):

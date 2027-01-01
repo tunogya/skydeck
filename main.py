@@ -2,6 +2,7 @@
 import asyncio
 import base64
 import contextlib
+import datetime
 import json
 import math
 import os
@@ -381,6 +382,22 @@ def codex_left(limits):
             for name in ("primary", "secondary") if limits.get(name)}
 
 
+def antigravity_left(text, model):
+    """From what /usage answers. Gemini models and the others have limits of their own."""
+    left, group = {}, ""
+    for line in text.partition("### Quota")[2].splitlines():
+        if m := re.match(r"- \*\*(.+)\*\*", line):
+            group = m[1].lower()
+        elif (m := re.match(r"\s+- (.*remaining.*): ([\d.]+)%(?: \(resets (\S+ \S+) (\S+)\))?", line, re.I)) and (
+                ("gemini" in group) == ("gemini" in model.lower())):
+            resets = None
+            with contextlib.suppress(ValueError):  # a time zone may have a name instead of a number
+                zone = {"UTC": "+00", "GMT": "+00"}.get(m[4], m[4])
+                resets = int(datetime.datetime.fromisoformat(f"{m[3]}{zone}").timestamp()) if zone and zone[0] in "+-" else None
+            left[m[1]] = plan_left(100 - float(m[2]), resets)
+    return left
+
+
 class ClaudeWorker:
     """One warm `claude -p` process. It has no tools, so it can only answer."""
 
@@ -691,7 +708,9 @@ class AntigravityWorker:
 
     def __init__(self, model="", effort="low", context="", seat="main"):
         self.key = ("antigravity", model, effort, context, seat)
-        self.left = {}  # not read yet
+        self.left = {}
+        self.left_at = -math.inf
+        self.model_used = model
         self.seat = seat
         self.model = model
         self.effort = effort
@@ -804,8 +823,25 @@ class AntigravityWorker:
             if not any(o["value"] == self.model for o in self._choices(made, "model")):
                 raise GuideError("这个 Antigravity 模型用不了，请在设置里换一个")
             made = await self._call("session/set_config_option", sessionId=self.session, configId="model", value=self.model)
+        self.model_used = next((str(o.get("currentValue")) for o in made.get("configOptions") or [] if o.get("id") == "model"), self.model)
         if any(o["value"] == self.effort for o in self._choices(made, "thought_level")):  # not every model has them
             await self._call("session/set_config_option", sessionId=self.session, configId="thought_level", value=self.effort)
+
+    LEFT_KEEP = 300  # seconds
+
+    async def read_left(self):
+        """agy does not tell with its answers, but /usage looks it up without asking a model."""
+        if time.monotonic() - self.left_at < self.LEFT_KEEP:
+            return
+        self.left_at, text = time.monotonic(), ""
+        request = await self._request("session/prompt", sessionId=self.session, prompt=[{"type": "text", "text": "/usage"}])
+        async for message in self._messages():
+            if message.get("id") == request:
+                break
+            update = (message.get("params") or {}).get("update") or {}
+            if update.get("sessionUpdate") == "agent_message_chunk":
+                text += (update.get("content") or {}).get("text") or ""
+        self.left.update(antigravity_left(text, self.model_used))
 
     async def forget(self):
         await self._call("session/close", sessionId=self.session)
@@ -1000,6 +1036,7 @@ class Plugin:
         self.notes = self._load_notes()
         self.notes_epoch = 0
         self.last_hint = None
+        self.left_task = None
         self.left = {coach: {} for coach in COACHES}  # what is known of their plans
         self.langs = {}  # by game: what the coach found its text to be in, so that the language does not jump
         self.coaches, self.coaches_at = None, 0
@@ -1018,7 +1055,7 @@ class Plugin:
 
     async def _unload(self):
         self.buttons.stopping.set()
-        if tasks := {voice.task for voice in self.voices.values()}:
+        if tasks := {voice.task for voice in self.voices.values()} | ({self.left_task} if self.left_task else set()):
             for task in tasks:
                 task.cancel()
             await asyncio.wait(tasks)
@@ -1254,12 +1291,24 @@ class Plugin:
             await self._drop_worker()
             return {"error": "出错了，详情见插件日志"}
         finally:
-            if self.asking and self.asking.left:
-                coach = self.asking.key[0]
-                self.left[coach].update(self.asking.left)
-                await decky.emit("left", coach, list(self.left[coach].values()))
-            self.asking = None
+            worker, self.asking = self.asking, None
             self.busy = False
+            if worker:
+                self.left_task = asyncio.create_task(self._tell_left(worker))  # the answer need not wait for it
+
+    async def _tell_left(self, worker):
+        """What is left of the coach's plan."""
+        coach = worker.key[0]
+        if hasattr(worker, "read_left"):
+            async with self.worker_locks["main"]:  # the next question comes after this
+                if worker is self.worker and worker.alive() and not self.busy:
+                    try:
+                        await asyncio.wait_for(worker.read_left(), 5)
+                    except Exception as e:
+                        decky.logger.info("could not read what is left of %s: %r", coach, e)
+        if worker.left:
+            self.left[coach].update(worker.left)
+            await decky.emit("left", coach, list(self.left[coach].values()))
 
     async def _ask_second(self, coach, voice, before, run_id, game, question, jpeg, width, height, steam_lang):
         """Emits "second": run, who, language, the words so far, whether that is all, what went wrong."""

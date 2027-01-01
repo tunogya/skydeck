@@ -19,6 +19,7 @@ Skydeck is a [Decky Loader](https://decky.xyz) plugin. It is not built for one p
 - **Typed questions**: ask something specific from the quick access menu, and the coach answers with the picture in view.
 - **Automatic guidance**: looks again when the picture has changed and settled, which suits turn-based games. Off by default.
 - **Game notes**: the coach writes down things like your deck, gear and quest for next time. You can read and clear them.
+- **Running low**: when 25% or less of the coach's allowance is left, small text beside its sign says how much. Otherwise nothing is shown.
 - **The crab**: sits translucent at the top of the screen. Walking means thinking, red means something went wrong. With Codex or Antigravity as the coach, its logo takes that place, and brightens and fades while thinking.
 - **Fitting colours**: words and marks pick colours that stand out from the picture behind them. Nothing to adjust.
 
@@ -28,7 +29,7 @@ The plugin only looks at the picture. It does not touch the game's process or pl
 
 - A Steam Deck in Gaming Mode
 - [Decky Loader](https://github.com/SteamDeckHomebrew/decky-loader) 4.x
-- At least one of these, installed and signed in: [Claude Code](https://code.claude.com/docs), the [Codex CLI](https://learn.chatgpt.com/docs/codex/cli) (developed against 0.180.0; a version that is too old asks you to update), or the [Antigravity CLI](https://antigravity.google/docs/cli/headless) (developed against 1.6.7). Every look uses the allowance of the account you chose
+- At least one of these, installed and signed in: [Claude Code](https://code.claude.com/docs), the [Codex CLI](https://learn.chatgpt.com/docs/codex/cli) (developed against 0.180.0; a version that is too old asks you to update), or the [Antigravity CLI](https://antigravity.google/docs/cli/headless) (developed against 1.6.7; sign in from a terminal on the Deck itself, as a sign-in made over SSH may not be found). Every look uses the allowance of the account you chose
 
 The advice follows the language of the game. The menu and error messages are in Simplified Chinese only for now.
 

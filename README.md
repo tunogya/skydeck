@@ -19,6 +19,7 @@ Skydeck 是一个 [Decky Loader](https://decky.xyz) 插件。它不针对某个�
 - **打字提问**：想问具体的问题，在快捷菜单里输入，主教练会结合画面回答。
 - **自动指导**：画面变化并停稳后自动分析，适合回合制游戏。默认关闭。
 - **游戏笔记**：主教练记下牌组、装备、任务等要点，下次分析时参考。可以随时查看和清空。
+- **额度提醒**：主教练的额度剩 25% 或更少时，图标旁用小字显示还剩多少；充足时不显示。
 - **小螃蟹**：半透明地待在屏幕顶部。走路是在思考，变红是出错了。主教练是 Codex 或 Antigravity 时，换成它的图标，思考时忽明忽暗。
 - **颜色自动适应**：文字和圈注的颜色按背后的游戏画面自动选，不用手动调。
 
@@ -28,7 +29,7 @@ Skydeck 是一个 [Decky Loader](https://decky.xyz) 插件。它不针对某个�
 
 - Steam Deck，游戏模式
 - [Decky Loader](https://github.com/SteamDeckHomebrew/decky-loader) 4.x
-- 至少装好并登录一个：[Claude Code](https://code.claude.com/docs)，或 [Codex CLI](https://learn.chatgpt.com/docs/codex/cli)（在 0.180.0 上开发，太旧的版本会提示更新），或 [Antigravity CLI](https://antigravity.google/docs/cli/headless)（在 1.6.7 上开发）。每次分析都消耗所选账号的用量
+- 至少装好并登录一个：[Claude Code](https://code.claude.com/docs)，或 [Codex CLI](https://learn.chatgpt.com/docs/codex/cli)（在 0.180.0 上开发，太旧的版本会提示更新），或 [Antigravity CLI](https://antigravity.google/docs/cli/headless)（在 1.6.7 上开发；请在 Deck 本机的终端登录，通过 SSH 登录的话插件可能读不到）。每次分析都消耗所选账号的用量
 
 AI 的提示跟随游戏语言；插件菜单和出错提示目前只有简体中文。
 
