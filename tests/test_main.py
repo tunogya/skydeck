@@ -47,21 +47,28 @@ for line in sys.stdin:
     def reply(**k): out(id=m["id"], result=k)
     if m["method"] == "initialize": reply()
     elif m["method"] == "account/read": reply(account=None if mode == "out" else {"type": "chatgpt"}, requiresOpenaiAuth=True)
-    elif m["method"] == "model/list": reply(data=[{"model": "see", "displayName": "See", "inputModalities": ["text", "image"]}, {"model": "blind", "inputModalities": ["text"]}])
+    elif m["method"] == "model/list": reply(data=[{"model": "see", "displayName": "See", "inputModalities": ["text", "image"] + (["audio"] if mode != "deaf" else [])}, {"model": "blind", "inputModalities": ["text"]}])
     elif m["method"] == "thread/start":
         assert p["ephemeral"] and p["environments"] == [] and p["isolatedDynamicTools"] and "LANGUAGE_RULE" not in p["developerInstructions"]
-        threads += 1; reply(thread={"id": f"t{threads}"}, **({} if mode == "old" else {"isolatedDynamicTools": True}))
+        threads += 1; reply(thread={"id": f"t{threads}"}, model="see", **({} if mode == "old" else {"isolatedDynamicTools": True}))
     elif m["method"] == "thread/unsubscribe": assert p["threadId"] == f"t{threads}"; reply()
     elif m["method"] == "turn/start":
-        assert p["threadId"] == f"t{threads}" and p["input"][0]["url"].startswith("data:image/jpeg;base64,")
-        turns += 1; text = p["input"][1]["text"]; reply(turn={"id": f"u{turns}"})
+        given = {i["type"]: i for i in p["input"]}; text = given["text"]["text"]
+        sound = given.get("audio", {}).get("url", ""); assert not sound or sound.startswith("data:audio/wav;base64,UklGR")
+        if "image" not in given:
+            turns += 1; reply(turn={"id": f"u{turns}"}); assert sound and list(p["outputSchema"]["properties"]) == ["text"]
+            if mode == "slow": continue
+            out(method="item/completed", params={"item": {"type": "agentMessage", "id": "a", "text": json.dumps({"text": "" if mode == "mumble" else "怎么 打"})}}); done("completed"); continue
+        assert p["threadId"] == f"t{threads}" and given["image"]["url"].startswith("data:image/jpeg;base64,")
+        assert bool(sound) == ("attached recording" in text) == ("heard" in p["outputSchema"]["required"])
+        turns += 1; reply(turn={"id": f"u{turns}"})
         mode = open(os.path.join(os.path.dirname(sys.argv[0]), "mode")).read()
         if "asks: slow" in text or mode == "slow": continue
         if "asks: fail" in text: done("failed", {"message": "no", "codexErrorInfo": "usageLimitExceeded"}); continue
         out(id=900, method="item/commandExecution/requestApproval", params={})
         assert "error" in json.loads(sys.stdin.readline())
         out(method="account/rateLimits/updated", params={"rateLimits": {"limitId": "codex", "primary": {"usedPercent": 90, "windowDurationMins": 300, "resetsAt": 9}, "secondary": None}})
-        answer = json.dumps({"hint": f"thread {threads} {p.get('effort')} notes " + ("yes" if "N1" in text else "no"), "marks": [], "notes": "N1"})
+        answer = json.dumps({"hint": f"thread {threads} {p.get('effort')} notes " + ("yes" if "N1" in text else "no"), "marks": [], "notes": "N1", **({"heard": "先打谁"} if sound else {})})
         for part in (answer[:18], answer[18:]): out(method="item/agentMessage/delta", params={"itemId": "a", "delta": part})
         out(method="item/completed", params={"item": {"type": "agentMessage", "id": "a", "text": answer}})
         done("completed")
@@ -620,7 +627,7 @@ class Unit(unittest.TestCase):
         seen = []
         out, into = os.pipe()
         os.set_blocking(out, False)
-        buttons = main.Buttons(lambda: "R5", lambda: seen.append(1))
+        buttons = main.Buttons(lambda: ("R5", "none"), seen.append)
         for down in (1, 1, 0, 1, 1, 1, 0, 1, 0):
             os.write(into, report(down))
         buttons.stopping.wait = lambda _=None: buttons.stopping.set()  # one round
@@ -628,7 +635,65 @@ class Unit(unittest.TestCase):
             buttons.watch([out])
         finally:
             os.close(out); os.close(into)
-        self.assertEqual(len(seen), 2)
+        self.assertEqual(seen, ["R5", "R5"])
+
+    def test_talk(self):
+        """Codex as the coach hears the recording itself; for Claude it writes the question down and is gone afterwards."""
+        home = fake_home(codex=FAKE_CODEX, claude=FAKE_CLAUDE, parecord="""
+import os, signal, sys
+open(os.path.join(os.path.dirname(sys.argv[0]), "args"), "w").write(" ".join(sys.argv[1:]))
+loud = open(os.path.join(os.path.dirname(sys.argv[0]), "loud")).read()
+os.write(1, (b"\\x00\\x10" if loud == "yes" else b"\\x01\\x00") * 16000)
+signal.pause()
+""", pactl="""
+print("1\\tbluez_input.AA\\tx\\n2\\talsa_output.a.monitor\\tx\\n3\\talsa_input.deck\\tx")
+""")
+        def put(name, text):
+            with open(f"{home}/.local/bin/{name}", "w") as f:
+                f.write(text)
+        put("mode", "ok"); put("loud", "yes")
+
+        async def fake_capture():
+            return b"jpeg", 100, 100, bytes(3 * main.THUMB_W * main.THUMB_H)
+
+        async def say(p):
+            self.assertEqual(await p.start_talk("G"), {})
+            await asyncio.sleep(.4)
+            return await p.stop_talk()
+
+        async def go():
+            p = main.Plugin(); await p._main()
+            p.settings, p.notes = {**main.DEFAULTS, "coach": "codex"}, {}
+            p.coaches = [{"id": c, "state": "ready"} for c in main.COACHES]
+            real, main.capture = main.capture, fake_capture
+            main.decky.DECKY_USER_HOME, old_home = home, main.decky.DECKY_USER_HOME
+            try:
+                self.assertEqual(await say(p), {"question": "/voice"})
+                with open(home + "/.local/bin/args") as f:
+                    self.assertIn("--device=alsa_input.deck", f.read())
+                answer = await p.analyze("G", "/voice", False, 71)
+                self.assertEqual((answer["heard"], "error" in answer, p.sound, p.langs), ("先打谁", False, None, {}))
+                self.assertIn("再说一次", (await p.analyze("G", "/voice", False, 72))["error"])
+                put("mode", "deaf"); await p.stop_worker(); self.assertEqual(await say(p), {"question": "/voice"})
+                self.assertIn("听不了语音", (await p.analyze("G", "/voice", False, 73))["error"])
+                put("mode", "ok"); put("loud", "no"); self.assertIn("没有录到声音", (await say(p))["error"]); put("loud", "yes")
+                await p.start_talk("G"); await p.cancel_talk(); self.assertIsNone(p.recorder.proc)
+                p.settings["coach"] = "claude"
+                self.assertEqual(await say(p), {"question": "怎么 打"})
+                self.assertIsNone(p.listener)
+                put("mode", "mumble"); self.assertIn("没听清", (await say(p))["error"])
+                put("mode", "slow"); await p.start_talk("G"); await asyncio.sleep(.5)
+                worker = await p.listener
+                stopping = asyncio.create_task(p.stop_talk()); await asyncio.sleep(.3); await p.cancel_talk()
+                self.assertEqual(await asyncio.wait_for(stopping, 3), {"cancelled": True}); self.assertFalse(worker.alive())
+                p.coaches = [{"id": "codex", "state": "missing"}]
+                self.assertIn("Codex", (await p.start_talk("G"))["error"])
+                for key, value, now in (("talk_key", "R5", "none"), ("talk_key", "L4", "L4"), ("hotkey", "L4", "R5"), ("talk_key", 3, "L4")):
+                    self.assertEqual((await p.set_setting(key, value))[key], now)
+            finally:
+                main.capture, main.decky.DECKY_USER_HOME = real, old_home
+                await p._unload(); os.remove(p._path)
+        asyncio.run(go())
 
     def test_dropped_features_leave_nothing(self):
         """Files and settings of voice and Antigravity go; the player's own data stays."""

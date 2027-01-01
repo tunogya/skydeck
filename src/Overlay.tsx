@@ -105,7 +105,7 @@ const Logo: FC<{ path: string; color: string; mood: Mood }> = ({ path, color, mo
   const step = useSteps(mood);
   return (
     <svg width="36" height="36" viewBox="0 0 24 24"
-      style={{ flexShrink: 0, opacity: mood === "resting" ? 0.4 : mood === "failed" ? 0.7 : BREATH[step % BREATH.length] }}>
+      style={{ flexShrink: 0, opacity: mood === "resting" ? 0.4 : mood !== "thinking" ? 0.7 : BREATH[step % BREATH.length] }}>
       <path fill={color} fillRule="evenodd" clipRule="evenodd" d={path} />
     </svg>
   );
@@ -190,7 +190,7 @@ const useLow = (left: Left[]) => {
   return low.length ? Math.ceil(Math.min(...low.map(([percent]) => percent))) : undefined;
 };
 
-type Mood = "resting" | "thinking" | "failed";
+type Mood = "resting" | "listening" | "thinking" | "failed";
 
 /** The crab, or the logo of the coach in use, has one fixed place at the edge of the screen. What went wrong stands
  * next to it, or below it at the top centre, so that it never moves itself. */
@@ -210,6 +210,11 @@ const Mascot: FC<{ coach: CoachId; place: string; mood: Mood; color: string; log
       color, fontSize: 22, fontWeight: 600, lineHeight: "30px",
     }}>
       {coach === "claude" ? <Crab color={color} mood={mood} /> : <Logo path={LOGOS[coach]} color={logo} mood={mood} />}
+      {/* the microphone is on; it stands still, which costs the game no frames */}
+      {mood === "listening" && <div style={{
+        position: "absolute", width: 12, height: 12, borderRadius: 6, background: "#ff4d4d", boxShadow: "0 0 0 2px rgba(0,0,0,.5)",
+        ...(centre ? { right: `calc(50% + ${coach === "claude" ? 35 : 26}px)`, top: 12 } : right ? { right: -16, top: 12 } : { left: -16, top: 12 }),
+      }} />}
       {low !== undefined && <div className={INK} style={{
         fontSize: 15, lineHeight: "18px", whiteSpace: "nowrap", opacity: 0.8, color: coach === "claude" ? color : logo,
         // at the top centre it hangs on the side, so that the sign stays in the middle
@@ -262,8 +267,8 @@ export const Overlay: FC = () => {
     if (el) loadHintFont(el.ownerDocument);
   }, []);
   const atRest = !!game.name && !!settings?.crab_idle;
-  const busy = phase === "thinking" || phase === "showing" || phase === "error";
-  const mood: Mood = phase === "thinking" ? phase : phase === "error" ? "failed" : "resting";
+  const busy = phase === "listening" || phase === "thinking" || phase === "showing" || phase === "error";
+  const mood: Mood = phase === "thinking" || phase === "listening" ? phase : phase === "error" ? "failed" : "resting";
   const coach = settings?.coach ?? "claude";
   const own = coach === "claude" ? colors.crab : colors.logo;
   const pinned = !!settings?.pinned;

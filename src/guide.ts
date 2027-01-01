@@ -28,6 +28,7 @@ export interface Settings {
   codex_model: string; // empty: Codex's own default
   effort: string;
   hotkey: string;
+  talk_key: string; // one press to speak, the next to ask; "none" until the player picks one
   crab: string; // where it lives, such as "top-center"
   crab_idle: boolean;
   marks: boolean; // circles, boxes and numbers; these or the captions are always on
@@ -42,7 +43,7 @@ export interface Settings {
   games?: Record<string, Partial<Settings>>; // by name, those with their own values for some of the above
 }
 interface Answer {
-  lang?: string; hint?: string; title?: string; scene?: string; depth?: Depth; marks?: Mark[]; seconds?: number;
+  lang?: string; hint?: string; title?: string; scene?: string; heard?: string; depth?: Depth; marks?: Mark[]; seconds?: number;
   error?: string; busy?: boolean; cancelled?: boolean;
 }
 /** Chosen by the backend to stand out from what is behind the words on the last screenshot. */
@@ -59,7 +60,7 @@ interface Look { changed?: boolean; settled?: boolean; skip?: boolean; error?: s
 export type Area = [number, number, number, number];
 export interface State {
   game: { id: number; name: string; shortcut: boolean }; // shortcut: added to Steam by the player
-  phase: "idle" | "capturing" | "thinking" | "showing" | "error";
+  phase: "idle" | "listening" | "capturing" | "thinking" | "showing" | "error";
   lang: string; // language code of the hint and the labels; empty for our own texts
   hint: string;
   lastDepth?: Depth; // of lastHint
@@ -94,6 +95,12 @@ const clearMemory = callable<[game: string], string>("clear_notes");
 export const FOLLOW_UPS: Record<string, string> = { "/more": "再多说一点", "/why": "为什么？", "/other": "还有别的办法吗？" };
 /** Those that fit the last hint, the one for two presses first: more of it as long as something is held back, then why. */
 export const followUps = ({ lastDepth }: State) => Object.keys(FOLLOW_UPS).filter((id) => id !== "/more" || (lastDepth ?? "answer") !== "answer");
+/** Stands for a question in a recording that the backend keeps for the coach. */
+const VOICE = "/voice";
+const TALK_MAX_MS = 20_000; // as in the backend
+const startTalk = callable<[game: string], { error?: string }>("start_talk");
+const stopTalk = callable<[], { question?: string; error?: string; cancelled?: boolean }>("stop_talk");
+const cancelTalk = callable<[], void>("cancel_talk");
 const LANE: Lane = { text: "#ffffff", edge: "#1c0f0a", crab: "#d97757", logo: "#ffffff" };
 const warmUp = callable<[game: string], Answer>("warm_up");
 const stopWorker = callable<[], void>("stop_worker");
@@ -137,6 +144,7 @@ export class Guide {
   private lastPress = 0;
   private pressTimer?: ReturnType<typeof setTimeout>;
   private canAskOn = false;
+  private talk?: { stopping: boolean; timer?: ReturnType<typeof setTimeout> }; // from the first press until the question is known
   private answeredAt = 0;
   private question = ""; // of the current run
   private unnoted?: Reply[]; // what the others said before the coach has named the scene; afterwards undefined
@@ -159,6 +167,7 @@ export class Guide {
     addEventListener("second", this.onSecond);
     addEventListener("left", this.onLeft);
     addEventListener("button", this.onButton);
+    addEventListener("talk", this.onTalk);
     getSettings().then(this.apply).catch(console.error);
   }
 
@@ -172,6 +181,7 @@ export class Guide {
     removeEventListener("second", this.onSecond);
     removeEventListener("left", this.onLeft);
     removeEventListener("button", this.onButton);
+    removeEventListener("talk", this.onTalk);
     this.listeners.clear();
   }
 
@@ -299,6 +309,59 @@ export class Guide {
     else this.ask();
   };
 
+  /** One press to speak, the next to ask. The other button gives up. */
+  private onTalk = () => {
+    if (this.talk) this.endTalk(this.talk).catch(console.error);
+    else this.beginTalk().catch(console.error);
+  };
+
+  private async beginTalk() {
+    this.syncGame();
+    this.dismiss();
+    const talk: NonNullable<Guide["talk"]> = this.talk = { stopping: false };
+    this.autoAnswer = false;
+    this.set({ phase: "listening", run: ++this.run });
+    const { game } = this.state;
+    let error: string | undefined;
+    try {
+      ({ error } = await startTalk(game.name));
+    } catch (e) {
+      console.error("[Skydeck]", e);
+      error = "插件后端没有响应";
+    }
+    if (this.talk !== talk) return;
+    if (error) return this.failTalk(error);
+    if (talk.stopping) return;
+    talk.timer = setTimeout(() => this.endTalk(talk).catch(console.error), TALK_MAX_MS);
+    if (this.state.settings?.coach === "codex") warmUp(game.name).catch(console.error); // it takes seconds, which pass while the player speaks
+  }
+
+  private async endTalk(talk: NonNullable<Guide["talk"]>) {
+    if (talk.stopping) return;
+    talk.stopping = true;
+    clearTimeout(talk.timer);
+    this.set({ phase: "thinking" });
+    let result: Awaited<ReturnType<typeof stopTalk>>;
+    try {
+      result = await stopTalk();
+    } catch (e) {
+      console.error("[Skydeck]", e);
+      result = { error: "插件后端没有响应" };
+    }
+    if (this.syncGame() || this.talk !== talk) return;
+    if (result.question) {
+      this.talk = undefined;
+      await this.ask(result.question);
+    } else if (result.error) this.failTalk(result.error);
+    else this.dismiss();
+  }
+
+  private failTalk(error: string) {
+    clearTimeout(this.talk?.timer);
+    this.talk = undefined;
+    this.show("error", error, [], undefined, 4);
+  }
+
   private apply = (stored: Settings) => {
     this.stored = stored;
     this.set({ settings: { ...stored, ...stored.games?.[this.state.game.name] } });
@@ -317,6 +380,11 @@ export class Guide {
 
   dismiss = () => {
     this.noteAll();
+    if (this.talk) {
+      clearTimeout(this.talk.timer);
+      this.talk = undefined;
+      cancelTalk().catch(console.error);
+    }
     if (this.pending?.run === this.run || this.state.others.length) cancel(this.run).catch(console.error);
     this.run++;
     this.asking = false;
@@ -339,14 +407,14 @@ export class Guide {
   /** `again`: this repeats a question whose screen changed; it is not repeated a second time. */
   ask = async (question = "", auto = false, again = false): Promise<void> => {
     if (this.syncGame() && (auto || again)) return;
-    if (this.asking) return;
+    if (this.asking || this.talk) return;
     clearTimeout(this.pressTimer);
     if (this.state.others.length) cancel(this.run).catch(console.error);
     this.asking = auto ? "auto" : "manual";
     this.lastAsked = Date.now();
     clearTimeout(this.hideTimer);
     const run = ++this.run;
-    this.question = FOLLOW_UPS[question] ?? question;
+    this.question = question === VOICE ? "" : FOLLOW_UPS[question] ?? question;
     this.unnoted = [];
     // Our own drawing must be gone before the screenshot is taken.
     const wasVisible = this.state.phase !== "idle";
@@ -384,6 +452,7 @@ export class Guide {
     // While everything moves, the words still help but the marks would point at the wrong place.
     const marks = this.screen === "moving" ? [] : answer.marks ?? [];
     this.autoAnswer = auto;
+    if (question === VOICE) this.question = answer.heard ?? "";
     this.answeredAt = Date.now();
     this.set({ lastHint: answer.hint ?? "", lastDepth: answer.depth });
     this.noteAll(answer.hint ? [{ hint: answer.hint }] : [], answer.title, answer.scene);
