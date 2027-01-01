@@ -12,7 +12,8 @@ Skydeck is a [Decky Loader](https://decky.xyz) plugin. It is not built for one p
 
 ## What it does
 
-- **Advice from the screen**: hold R5 and Claude looks at the current picture. The advice slides across once, like a livestream comment. Circles, boxes and step numbers stay on the screen.
+- **Advice from the screen**: hold R5 and Claude looks at the current picture. The advice slides across once, like a livestream comment. Circles, boxes and step numbers stay until you tap R5, for two minutes at most. Marks without a number go away when the picture changes.
+- **Typed questions**: ask something specific from the quick access menu, and Claude answers with the picture in view.
 - **Automatic guidance**: looks again when the picture has changed and settled, which suits turn-based games. Off by default.
 - **Game notes**: Claude writes down things like your deck, gear and quest for next time. You can read and clear them.
 - **The crab**: sits translucent at the top of the screen. Walking means thinking, red means something went wrong.
@@ -46,16 +47,16 @@ Copy `out/skydeck.zip` to the Deck. In Decky's settings, open the Developer page
 | --- | --- |
 | Hold R5 | Look at the current picture |
 | Tap R5 | Clear the advice and marks |
-| Skydeck in the quick access menu | Type a question, set a goal for this game, switch automatic guidance, read the notes |
+| Skydeck in the quick access menu | Type a question, set a goal for this game, switch automatic guidance, reread the last advice, read the notes |
 
-The game receives these buttons too. If they clash, pick another back button in the settings.
+The game receives R5 too. If that clashes, switch to L4, L5 or R4 in the settings.
 
 You can also change the model, thinking effort, automatic interval and the crab's place. For sums or planning, raise the effort to “仔细” (careful): more accurate, but slower.
 
 ## Privacy and usage
 
 - Each look sends **one screenshot**, your question, and this game's goal and notes to Claude. Any chat or names on the screen go with it.
-- Local screenshots are deleted after use. Notes and settings stay on the Deck.
+- Local screenshots are deleted after use. Notes and settings are kept on the Deck. Only this game's notes and goal are sent, and only with a look.
 - Automatic guidance compares pictures on the Deck and asks only after a change, but it still keeps using your allowance.
 
 ## Known limits
