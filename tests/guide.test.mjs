@@ -198,50 +198,57 @@ test("the replies of every AI go to the Steam notes, unless switched off or dism
   assert.equal(noted.length, 2);
 });
 
-/** Steam's store of notes and its page cache, as far as the plugin uses them. */
-function steam(notes, found = true) {
+/** Steam's store of notes and its page cache, as far as the plugin uses them (Steam client 1797911173). */
+function steam(notes, { found = true, result = 1 } = {}) {
   const saved = [], cached = new Map();
   class Base {
     NewNote(parent, title) { return { id: "x", title, content: "", not_persisted: true, ...("appid" in parent ? parent : { shortcut_name: parent.shortcut }) }; }
-    async GetGameNotesList() { return notes.slice(); }
-    async SaveGameNote(note, title, content) {
-      saved.push(note);
-      const i = notes.findIndex(n => n.id === note.id);
-      if (i < 0) notes.push({ ...note, title, content }); else notes[i] = { ...notes[i], title, content };
+    async GetGameNotesList() {
+      if (!notes) throw "Error loading notes: 2";
+      return notes.slice();
     }
+    async SaveGameNotes(parent, list) { saved.push(list); if (result === 1) notes = list; return result; }
   }
   class Store extends Base { static Get() { return new Store(); } SyncFromServer() {} }
   const client = { setQueryData: (key, update) => cached.set(key.join("/"), update(cached.get(key.join("/")))) };
   const exports = {};
   runInNewContext(notesText, { exports, console, document: { getElementById: () => ({}) }, require: () => ({
-    findModuleExport: filter => found ? [null, {}, class { static Get() {} }, Store].find(filter) : undefined,
+    findVar: filter => found ? [null, {}, class { static Get() {} }, Store].find(filter) : undefined,
     getReactRoot: () => ({ memoizedProps: { client } }), findInReactTree: (node, filter) => filter(node) ? node : undefined,
   }) });
-  return { ...exports, notes, saved, cached };
+  return { ...exports, notes: () => notes, saved, cached };
 }
 
 test("a reply is added on top of our own Steam note and leaves the player's notes alone", async () => {
   const own = { id: "abc", appid: 7, title: "Mine", content: "[p][b]x[/b][/p]" };
-  const { noteReply, notes, saved, cached } = steam([own]);
-  cached.set("GameNotes/NotesByAppID/7", [own]);
+  const { noteReply, notes: read, saved, cached } = steam([own]);
+  const draft = { id: "new", appid: 7, title: "Draft", content: "", not_persisted: true };
+  cached.set("GameNotes/NotesByAppID/7", [own, draft]); // Steam keeps what is not saved yet only here
   const game = { id: 7, name: "Game", shortcut: false };
   await Promise.all([noteReply(game, "Claude", "play [A]\nthen \\B"), noteReply(game, "Codex", "second", "why [now]?")]);
+  const notes = read();
   assert.equal(notes.length, 2);
   assert.deepEqual(notes[0], { id: "abc", appid: 7, title: "Mine", content: "[p][b]x[/b][/p]" });
   assert.equal(notes[1].title, "Skydeck");
-  assert.match(notes[1].content, /^\[p\]\[b\][-\d]+ [:\d]+ · Codex\[\/b\]\[\/p\]\[p\]\[i\]why \\\[now\\\]\?\[\/i\]\[\/p\]\[p\]second\[\/p\]\[p\]\[b\].* · Claude\[\/b\]\[\/p\]\[p\]play \\\[A\\\]\[\/p\]\[p\]then \\\\B\[\/p\]$/);
-  assert.ok(saved.every(n => n.id === "skydeck" && !("not_persisted" in n)));
-  assert.deepEqual(Array.from(cached.get("GameNotes/NotesByAppID/7"), n => n.id), ["abc", "skydeck"]);
+  assert.match(notes[1].content, /^\[p\]\[b\][-\d]+ [:\d]+ · Codex\[\/b\]\[\/p\]\[p\]\[i\]why \\\[now\]\?\[\/i\]\[\/p\]\[p\]second\[\/p\]\[p\]\[b\].* · Claude\[\/b\]\[\/p\]\[p\]play \\\[A\]\[\/p\]\[p\]then \\\\B\[\/p\]$/);
+  assert.ok(saved.flat().every(n => !("not_persisted" in n)));
+  assert.deepEqual(Array.from(cached.get("GameNotes/NotesByAppID/7"), n => n.id), ["abc", "new", "skydeck"]);
 });
 
 test("the Steam note keeps the last 30 replies, also of a game that is not from Steam", async () => {
-  const { noteReply, notes } = steam([]);
+  const { noteReply, notes: read } = steam([]);
   for (let i = 0; i < 32; i++) await noteReply({ id: 3e9, name: " My Game ", shortcut: true }, "Claude", `reply ${i}.`);
+  const notes = read();
   assert.equal(notes[0].shortcut_name, "My Game");
   assert.equal(notes[0].content.split("[b]").length - 1, 30);
   assert.ok(notes[0].content.includes("reply 31.") && !notes[0].content.includes("reply 1."));
 });
 
-test("without Steam's store nothing is written", async () => {
-  await assert.rejects(steam([], false).noteReply({ id: 1, name: "G", shortcut: false }, "Claude", "x"));
+test("nothing is saved when Steam's notes can't be found or read, and a refused save is reported", async () => {
+  const game = { id: 1, name: "G", shortcut: false };
+  for (const [notes, how, saves] of [[[], { found: false }, 0], [undefined, {}, 0], [[], { result: 2 }, 1]]) {
+    const { noteReply, saved } = steam(notes, how);
+    await assert.rejects(noteReply(game, "Claude", "x"));
+    assert.equal(saved.length, saves);
+  }
 });

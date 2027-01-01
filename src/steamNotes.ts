@@ -1,16 +1,16 @@
 import * as DeckyUI from "@decky/ui";
 
 /** As Steam keeps its notes: one list for each game, the content in Steam's BBCode. */
-interface Note { id: string; title: string; content: string; appid?: number; shortcut_name?: string; not_persisted?: boolean }
+interface Note { id: string; title: string; content: string; time_modified?: number; appid?: number; shortcut_name?: string; not_persisted?: boolean }
 type Parent = { appid: number } | { shortcut: string };
-/** Steam's own keeper of game notes. It has a copy of them in memory, so writing past it (SteamClient.GameNotes)
- * would stay invisible, and Steam would overwrite it with that copy at the next edit. */
+/** Steam's own keeper of game notes. It also queues the sync to the Steam Cloud. */
 interface Store {
   NewNote(parent: Parent, title: string): Note;
   GetGameNotesList(parent: Parent): Promise<Note[]>;
-  SaveGameNote(note: Note, title: string, content: string): Promise<string>;
+  SaveGameNotes(parent: Parent, notes: Note[]): Promise<number>; // replaces the whole list; 1 is success
 }
-/** Steam's cache of what its pages show (TanStack Query); they would otherwise keep an old list for half an hour. */
+/** Steam's cache of what its pages show (TanStack Query). Steam saves from it, so a reply that is missing there would
+ * stay invisible and be overwritten at the player's next edit. */
 interface Cache { setQueryData(key: unknown[], update: (notes?: Note[]) => Note[] | undefined): void }
 export interface NotedGame { id: number; name: string; shortcut: boolean }
 
@@ -19,15 +19,16 @@ const TITLE = "Skydeck";
 const KEEP = 30; // replies
 
 const isStore = (v: any) => typeof v === "function" && typeof v.Get === "function"
-  && typeof v.prototype?.SaveGameNote === "function" && typeof v.prototype.SyncFromServer === "function";
+  && typeof v.prototype?.SaveGameNotes === "function" && typeof v.prototype.SyncFromServer === "function";
 let store: Store | undefined;
-const findStore = (): Store | undefined => store ??= DeckyUI.findModuleExport(isStore)?.Get();
+/** The class is not exported, only a variable inside its module. */
+const findStore = (): Store | undefined => store ??= DeckyUI.findVar?.(isStore)?.Get();
 
 let cache: Cache | undefined;
 const findCache = (): Cache | undefined => cache ??= DeckyUI.findInReactTree(DeckyUI.getReactRoot(document.getElementById("root")!),
   (node) => typeof node?.memoizedProps?.client?.setQueryData === "function")?.memoizedProps.client;
 
-const escape = (text: string) => text.replace(/[\\[\]]/g, "\\$&");
+const escape = (text: string) => text.replace(/[\\[]/g, "\\$&");
 const paragraphs = (text: string) => text.split(/\s*\n\s*/).filter(Boolean).map((line) => `[p]${line}[/p]`).join("");
 const two = (n: number) => String(n).padStart(2, "0");
 
@@ -43,14 +44,19 @@ const write = async ({ id, name, shortcut }: NotedGame, who: string, hint: strin
   const notes = findStore();
   if (!notes) throw new Error("Steam's store of game notes was not found");
   const parent: Parent = shortcut ? { shortcut: name.trim() } : { appid: id };
-  const old = (await notes.GetGameNotesList(parent)).find((n) => n.id === ID);
-  const { not_persisted: _, ...note } = old ?? { ...notes.NewNote(parent, TITLE), id: ID };
-  const content = addReply(old?.content ?? "", who, hint, question, at);
-  const title = old?.title || TITLE; // the player may rename it
-  await notes.SaveGameNote(note, title, content);
+  // Saving replaces every note of the game, so nothing is saved unless the list was read properly.
+  const list = await notes.GetGameNotesList(parent);
+  if (!Array.isArray(list)) throw new Error("Steam gave no list of notes");
+  const old = list.find((n) => n.id === ID);
+  const { not_persisted: _, ...note } = old ?? { ...notes.NewNote(parent, TITLE), id: ID }; // the player may rename it
+  note.content = addReply(note.content, who, hint, question, at);
+  note.time_modified = Math.floor(at.getTime() / 1000);
+  const withNote = (all: Note[]) => all.some((n) => n.id === ID) ? all.map((n) => n.id === ID ? note : n) : [...all, note];
+  const result = await notes.SaveGameNotes(parent, withNote(list));
+  if (result !== 1) throw new Error(`Steam did not save the notes: ${result}`);
   try {
     const key = shortcut ? ["GameNotes", "NotesForShortcut", name.trim()] : ["GameNotes", "NotesByAppID", id];
-    findCache()?.setQueryData(key, (list) => list && [...list.filter((n) => n.id !== ID), { ...note, title, content }]);
+    findCache()?.setQueryData(key, (shown) => shown && withNote(shown));
   } catch (e) {
     console.error("[Skydeck] the notes page may show an old list", e);
   }
