@@ -18,6 +18,7 @@ Skydeck is a [Decky Loader](https://decky.xyz) plugin. It is not built for one p
 - **Two AIs to choose from**: finds Claude Code and Codex if they are installed and signed in on this Deck. Pick one as your coach.
 - **Several AIs commenting together**: once switched on, every question you ask by hand goes to every AI that is ready. Only the coach draws marks; the others each send a comment on a line of their own, with their icon in front.
 - **Typed questions**: ask something specific from the quick access menu, and the coach answers with the picture in view.
+- **Spoken questions**: choose a button in the settings, press it to speak and press it again to ask, 20 seconds at most. A red dot by the icon shows that it is recording. Codex does the listening, so it has to be installed and signed in; no speech model runs on the Deck. Off by default.
 - **No spoilers**: if you want to work things out yourself, set the hint depth to a light nudge or to pointing only. Press R5 twice quickly to hear a bit more, up to the full answer.
 - **One-press follow-ups**: after a hint, press R5 twice quickly to ask “why?”. The quick access menu also has “Is there another way?” (还有别的办法吗？). Only the coach answers.
 - **Automatic guidance**: looks again when the picture has changed and settled, which suits turn-based games. Off by default. Skydeck turns it off when it detects that you switched games or quit.
@@ -87,6 +88,7 @@ The menu is in Chinese, so each setting is listed with its name there.
 | Model (模型) | Opus 5.6 for Claude | Codex starts with its own default model |
 | My goal in this game (我在这个游戏里的目标) | Empty | Kept for each game; shown while a game is running |
 | Button (快捷键) | R5 | Or L4, L5, R4, or off (关闭) |
+| Spoken questions (语音提问) | Off (关闭) | A back button other than the one above, which gives up a recording. With Codex as the coach it hears the recording itself and alone answers; with Claude as the coach, Codex first writes the question down, which takes a few seconds more |
 | Agent's place (Agent 的位置) | Top centre | Where the icon sits: also the middle left and the four corners |
 | Always show the agent (一直显示 Agent) | On | When off, the icon appears only while working |
 | Thinking effort (思考强度) | Fast (快速) | For sums or planning choose careful (仔细) or deep (深入): more accurate, but slower and uses more |
@@ -97,6 +99,7 @@ The menu is in Chinese, so each setting is listed with its name there.
 
 - Each look sends **one screenshot** to the current coach: Claude (Anthropic) or Codex (OpenAI). Any chat or names on the screen go with it.
 - The text sent along is the name of the game, your question, this game's goal and the AI's memory of it, the previous hint, the title of the Steam note in use, and the languages of Steam and of this game.
+- The **recording** of a spoken question goes to OpenAI, where Codex listens to it, and uses your Codex allowance. It is kept in memory only, never in a file. Nothing is recorded until you press the button, but sound from the game and people nearby may be on it. What was heard is written to the Steam notes like a typed question.
 - With several AIs commenting together, questions you ask by hand go to all that are ready, and each uses its own allowance. Automatic guidance asks the coach alone.
 - What these companies do with what they receive depends on their terms and the settings of your account.
 - The AIs can only look and answer. They cannot run commands or read or write files.
@@ -108,6 +111,7 @@ The menu is in Chinese, so each setting is listed with its name there.
 
 - The AI can misread or miscalculate. Check important choices yourself.
 - An answer takes several seconds, too slow for fast action.
+- Spoken questions need a Codex model that can hear. At the moment that is GPT-6.3 Astra, the default of 0.180.0. The Deck's own microphone is preferred; game sound from the speakers makes you harder to understand.
 - With several AIs commenting together, several programs run at the same time. The effect on the frame rate has not been measured yet. Both together take about 0.35 GB of memory. They close after five minutes without a question and start again with the next one.
 - While the agent's icon is always shown, the overlay stays on, which may cost a little battery or frame rate. You can turn that off.
 - Please don't use it in competitive online games.

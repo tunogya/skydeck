@@ -98,6 +98,7 @@ const GamePanel: FC<{ state: State }> = ({ state }) => {
   const coachOptions = (coaches ?? [{ id: settings.coach, name: NAMES[settings.coach], state: "ready" } as Coach])
     .filter((c) => c.state === "ready" || c.id === settings.coach).map((c) => ({ data: c.id, label: c.name }));
   const others = coaches?.filter((c) => c.state === "ready" && c.id !== settings.coach) ?? [];
+  const canHear = !coaches || coaches.some((c) => c.id === "codex" && c.state === "ready");
   const inUse = [settings.coach, ...(settings.both && settings.captions ? others.map((c) => c.id) : [])];
   const modelOf = (id: CoachId) => {
     const key = id === "claude" ? "model" : `${id}_model` as const;
@@ -200,8 +201,13 @@ const GamePanel: FC<{ state: State }> = ({ state }) => {
           onChange={(o) => guide.save("language", o.data)} />
       </PanelSectionRow>
       <PanelSectionRow>
-        <DropdownItem label="快捷键" description="按一下提问，再按一下取消或关闭，连按两下追问“为什么？”或再多说一点" rgOptions={HOTKEYS} selectedOption={settings.hotkey}
+        <DropdownItem label="快捷键" description="按一下提问，再按一下取消或关闭，连按两下追问“为什么？”或再多说一点" rgOptions={HOTKEYS.filter((b) => b.data === "none" || b.data !== settings.talk_key)} selectedOption={settings.hotkey}
           onChange={(o) => guide.save("hotkey", o.data)} />
+      </PanelSectionRow>
+      <PanelSectionRow>
+        <DropdownItem label="语音提问" rgOptions={HOTKEYS.filter((b) => b.data === "none" || b.data !== settings.hotkey)} selectedOption={settings.talk_key}
+          description={canHear ? `按一下开始说，说完再按一下提问，最长 20 秒。录音发给 OpenAI，由 Codex 来听，消耗 Codex 用量${settings.coach === "codex" ? "" : "。主教练是 Claude 时，Codex 先写成文字，会多等几秒"}` : "需要先安装并登录 Codex"}
+          onChange={(o) => guide.save("talk_key", o.data)} />
       </PanelSectionRow>
       <PanelSectionRow>
         <DropdownItem label="Agent 的位置" rgOptions={PLACES} selectedOption={settings.crab}

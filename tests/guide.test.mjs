@@ -14,13 +14,16 @@ const outputText = compile("guide"), notesText = compile("steamNotes");
 function setup(t, overrides = {}) {
   t.mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"], now: 1e12 });
   const router = { MainRunningApp: { appid: 1, display_name: "Game" } };
-  const requests = [], cancelled = [], events = {}, noted = [];
+  const requests = [], cancelled = [], events = {}, noted = [], talked = [];
   const rpc = {
     get_settings: async () => ({ captions: true }),
     analyze: (game, question, auto, run, language, title) => new Promise(resolve => requests.push({ game, question, auto, run, title, resolve })),
     cancel: async run => cancelled.push(run),
     warm_up: async () => {},
     stop_worker: async () => {},
+    start_talk: async () => { talked.push("start"); return {}; },
+    stop_talk: async () => { talked.push("stop"); return { question: "/voice" }; },
+    cancel_talk: async () => { talked.push("cancel"); },
     look: async () => ({ changed: true, settled: true }),
     ...overrides,
   };
@@ -42,7 +45,7 @@ function setup(t, overrides = {}) {
   const guide = exports.guide;
   guide.start();
   t.after(() => guide.stop());
-  return { router, guide, requests, cancelled, events, noted };
+  return { router, guide, requests, cancelled, events, noted, talked };
 }
 
 test("a press cancels and the next one waits for the backend without losing the request", async t => {
@@ -452,4 +455,57 @@ test("automatic guidance pauses at the hourly limit and when the plan runs low",
   assert.deepEqual([requests.length, guide.state.paused.why, guide.state.paused.until], [4, "plan", soon * 1000]);
   await pass(t, 50);
   assert.equal(requests.length, 5);
+});
+
+test("one press speaks and the next asks; what was heard goes to the notes", async t => {
+  const { guide, requests, events, noted, talked } = setup(t, { get_settings: async () => ({ captions: true, steam_notes: true }) });
+  await nextTurn();
+  events.talk();
+  await nextTurn();
+  assert.equal(guide.state.phase, "listening");
+  events.talk(); events.talk();
+  await nextTurn();
+  t.mock.timers.tick(200);
+  await nextTurn();
+  assert.deepEqual(talked, ["start", "stop"]);
+  assert.equal(requests[0].question, "/voice");
+  requests[0].resolve({ hint: "left", heard: "which way" });
+  await nextTurn();
+  assert.equal(guide.state.hint, "left");
+  assert.equal(noted[0][4], "which way");
+});
+
+test("talking ends by itself, and the other button or another game gives it up", async t => {
+  const { router, guide, requests, events, talked } = setup(t);
+  events.talk();
+  await nextTurn();
+  events.button();
+  assert.equal(guide.state.phase, "idle");
+  t.mock.timers.tick(25_000);
+  await nextTurn();
+  assert.deepEqual(talked, ["start", "cancel"]);
+  events.talk();
+  await nextTurn();
+  router.MainRunningApp = { appid: 2, display_name: "Other" };
+  t.mock.timers.tick(1000);
+  assert.deepEqual(talked, ["start", "cancel", "start", "cancel"]);
+  events.talk();
+  await nextTurn();
+  t.mock.timers.tick(20_000);
+  await nextTurn();
+  t.mock.timers.tick(200);
+  await nextTurn();
+  assert.equal(talked.at(-1), "stop");
+  assert.equal(requests.length, 1);
+});
+
+test("a question that could not be heard says why and asks nothing", async t => {
+  const { guide, requests, events } = setup(t, { stop_talk: async () => ({ error: "没听清" }) });
+  events.talk();
+  await nextTurn();
+  events.talk();
+  await nextTurn();
+  assert.equal(guide.state.phase, "error");
+  assert.equal(guide.state.hint, "没听清");
+  assert.equal(requests.length, 0);
 });
