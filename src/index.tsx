@@ -138,7 +138,7 @@ const GamePanel: FC<{ state: State }> = ({ state }) => {
       <PanelSectionRow>
         <ToggleField label="回复写进 Steam 笔记" checked={settings.steam_notes} onChange={(on) => guide.save("steam_notes", on)}
           description={<>
-            <div>每个游戏一条名为 Skydeck 的笔记，保留最近 30 条回复，会随 Steam 云同步</div>
+            <div>每个游戏一条名为 Skydeck 的笔记，同一场景的问答接着写在一起，会随 Steam 云同步</div>
             {settings.steam_notes && notesFailed && <div>上次没写进去，可能是这个 Steam 版本不支持</div>}
           </>} />
       </PanelSectionRow>

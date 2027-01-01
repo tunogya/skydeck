@@ -32,7 +32,7 @@ function setup(t, overrides = {}) {
     },
     "@decky/ui": { Router: router, Navigation: { CloseSideMenus() {} } },
     react: {},
-    "./steamNotes": { noteReply: async (game, ...reply) => { noted.push([game.name, ...reply]); } },
+    "./steamNotes": { noteReplies: async (game, replies, scene, question) => { noted.push([game.name, replies.map(r => `${r.who ?? "coach"}: ${r.hint}`), scene, question]); } },
   };
   const exports = {};
   runInNewContext(outputText, {
@@ -180,12 +180,16 @@ test("the replies of every AI go to the Steam notes, unless switched off or dism
   events.captured(false, {}, ["codex"], requests[0].run);
   events.second(requests[0].run, "codex", "en", "half", false, "");
   events.second(requests[0].run, "codex", "en", "half of it", true, "");
-  requests[0].resolve({ hint: "because" });
+  assert.equal(noted.length, 0); // the coach has yet to name the scene
+  requests[0].resolve({ hint: "because", scene: "Shop" });
   await first;
-  assert.deepEqual(noted, [["Game", "Codex", "half of it", "why?"], ["Game", "Claude", "because", "why?"]]);
+  events.second(requests[0].run, "antigravity", "en", "late", true, "");
+  assert.equal(JSON.stringify(noted), JSON.stringify([["Game", ["coach: because", "Codex: half of it"], "Shop", "why?"], ["Game", ["Antigravity: late"], "", ""]]));
   const dismissed = guide.ask();
   t.mock.timers.tick(200); // our drawing leaves the screen first
   await nextTurn();
+  events.captured(false, {}, ["codex"], requests[1].run);
+  events.second(requests[1].run, "codex", "en", "seen", true, "");
   events.button("tap");
   requests[1].resolve({ hint: "late" });
   await dismissed;
@@ -195,7 +199,8 @@ test("the replies of every AI go to the Steam notes, unless switched off or dism
   await nextTurn();
   requests[2].resolve({ hint: "off" });
   await off;
-  assert.equal(noted.length, 2);
+  assert.deepEqual(Array.from(noted[2][1]), ["Codex: seen"]); // it was on the screen before the tap
+  assert.equal(noted.length, 3);
 });
 
 /** Steam's store of notes and its page cache, as far as the plugin uses them (Steam client 1797911173). */
@@ -219,36 +224,46 @@ function steam(notes, { found = true, result = 1 } = {}) {
   return { ...exports, notes: () => notes, saved, cached };
 }
 
-test("a reply is added on top of our own Steam note and leaves the player's notes alone", async () => {
+const text = content => content.replaceAll(/\d\d-\d\d \d\d:\d\d/g, "TIME").replaceAll("[/p]", "\n").replaceAll("[p]", "");
+
+test("one note reads on within a scene and leaves the player's notes alone", async () => {
   const own = { id: "abc", appid: 7, title: "Mine", content: "[p][b]x[/b][/p]" };
-  const { noteReply, notes: read, saved, cached } = steam([own]);
+  const { noteReplies, notes: read, saved, cached } = steam([own]);
   const draft = { id: "new", appid: 7, title: "Draft", content: "", not_persisted: true };
   cached.set("GameNotes/NotesByAppID/7", [own, draft]); // Steam keeps what is not saved yet only here
   const game = { id: 7, name: "Game", shortcut: false };
-  await Promise.all([noteReply(game, "Claude", "play [A]\nthen \\B"), noteReply(game, "Codex", "second", "why [now]?")]);
+  await Promise.all([
+    noteReplies(game, [{ hint: "play [A]\nthen \\B" }, { who: "Codex", hint: "agreed" }], "Elite"),
+    noteReplies(game, [{ hint: "it hits hard" }], "Elite", "why [now]?"),
+    noteReplies(game, [{ who: "Antigravity", hint: "late" }]),
+    noteReplies(game, [{ hint: "buy it" }], "Shop"),
+  ]);
   const notes = read();
   assert.equal(notes.length, 2);
-  assert.deepEqual(notes[0], { id: "abc", appid: 7, title: "Mine", content: "[p][b]x[/b][/p]" });
+  assert.deepEqual(notes[0], own);
   assert.equal(notes[1].title, "Skydeck");
-  assert.match(notes[1].content, /^\[p\]\[b\][-\d]+ [:\d]+ · Codex\[\/b\]\[\/p\]\[p\]\[i\]why \\\[now\]\?\[\/i\]\[\/p\]\[p\]second\[\/p\]\[p\]\[b\].* · Claude\[\/b\]\[\/p\]\[p\]play \\\[A\]\[\/p\]\[p\]then \\\\B\[\/p\]$/);
+  assert.equal(text(notes[1].content), "[b]TIME · Shop[/b]\nbuy it\n[b]TIME · Elite[/b]\nplay \\[A]\nthen \\\\B\nCodex: agreed\n[i]why \\[now]?[/i]\nit hits hard\nAntigravity: late\n");
   assert.ok(saved.flat().every(n => !("not_persisted" in n)));
   assert.deepEqual(Array.from(cached.get("GameNotes/NotesByAppID/7"), n => n.id), ["abc", "new", "skydeck"]);
 });
 
-test("the Steam note keeps the last 30 replies, also of a game that is not from Steam", async () => {
-  const { noteReply, notes: read } = steam([]);
-  for (let i = 0; i < 32; i++) await noteReply({ id: 3e9, name: " My Game ", shortcut: true }, "Claude", `reply ${i}.`);
+test("the Steam note keeps to its size, also of a game that is not from Steam", async () => {
+  const { noteReplies, notes: read } = steam([]);
+  const game = { id: 3e9, name: " My Game ", shortcut: true };
+  for (let i = 0; i < 25; i++) await noteReplies(game, [{ hint: `reply ${i}.` }], `scene ${i}`);
   const notes = read();
   assert.equal(notes[0].shortcut_name, "My Game");
-  assert.equal(notes[0].content.split("[b]").length - 1, 30);
-  assert.ok(notes[0].content.includes("reply 31.") && !notes[0].content.includes("reply 1."));
+  const scenes = () => read()[0].content.split("[b]").length - 1;
+  assert.equal(scenes(), 20);
+  for (let i = 0; i < 100; i++) await noteReplies(game, [{ hint: "x".repeat(300) }], "long fight");
+  assert.ok(read()[0].content.length <= 20000 && scenes() > 1);
 });
 
 test("nothing is saved when Steam's notes can't be found or read, and a refused save is reported", async () => {
   const game = { id: 1, name: "G", shortcut: false };
   for (const [notes, how, saves] of [[[], { found: false }, 0], [undefined, {}, 0], [[], { result: 2 }, 1]]) {
-    const { noteReply, saved } = steam(notes, how);
-    await assert.rejects(noteReply(game, "Claude", "x"));
+    const { noteReplies, saved } = steam(notes, how);
+    await assert.rejects(noteReplies(game, [{ hint: "x" }]));
     assert.equal(saved.length, saves);
   }
 });

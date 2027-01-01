@@ -1,7 +1,7 @@
 import { addEventListener, callable, removeEventListener } from "@decky/api";
 import { Navigation, Router } from "@decky/ui";
 import { useEffect, useState } from "react";
-import { noteReply } from "./steamNotes";
+import { noteReplies, Reply } from "./steamNotes";
 
 export interface Mark {
   type: "circle" | "box";
@@ -38,7 +38,7 @@ export interface Settings {
   goals: Record<string, string>;
 }
 interface Answer {
-  lang?: string; hint?: string; marks?: Mark[]; seconds?: number;
+  lang?: string; hint?: string; scene?: string; marks?: Mark[]; seconds?: number;
   error?: string; busy?: boolean; cancelled?: boolean;
 }
 /** Chosen by the backend to stand out from what is behind the words on the last screenshot. */
@@ -117,6 +117,7 @@ export class Guide {
   private pending?: { run: number; answer: Promise<Answer> }; // a dismissed request may still be releasing the backend
   private lastAsked = 0;
   private question = ""; // of the current run
+  private unnoted?: Reply[]; // what the others said before the coach has named the scene; afterwards undefined
   private autoAnswer = false; // the answer on screen came from auto mode
   private changedSince = 0;
   private failedLooks = 0;
@@ -194,18 +195,27 @@ export class Guide {
     const read = voices.some((v) => v.coach === coach && v.read);
     const now: Second[] = done && !hint ? [] : [{ coach, lang, hint, done, read }];
     this.set({ voices: [...rest(voices), ...now], ...(done ? { lastVoices: [...rest(lastVoices), ...now] } : {}) });
-    if (done && hint) this.note(coach, hint);
+    if (!done || !hint) return this.rest();
+    if (this.unnoted) this.unnoted.push({ who: NAMES[coach], hint });
+    else this.note([{ who: NAMES[coach], hint }]);
     this.rest();
   };
 
   /** Captions pass quickly; the Steam notes keep them. */
-  private note(coach: CoachId, hint: string) {
+  private note(replies: Reply[], scene = "", question = "") {
     const { game, settings } = this.state;
-    if (!settings?.steam_notes || !game.name) return;
-    noteReply(game, NAMES[coach], hint, this.question).then(() => this.set({ notesFailed: false }), (e) => {
+    if (!replies.length || !settings?.steam_notes || !game.name) return;
+    noteReplies(game, replies, scene, question).then(() => this.set({ notesFailed: false }), (e) => {
       console.error("[Skydeck] could not write the Steam notes", e);
       this.set({ notesFailed: true });
     });
+  }
+
+  /** The coach is done, or will not answer any more: write down what there is. */
+  private noteAll(own: Reply[] = [], scene = "") {
+    const replies = [...own, ...this.unnoted ?? []];
+    this.unnoted = undefined;
+    this.note(replies, scene, this.question);
   }
 
   private onLeft = (coach: CoachId, left: Left[]) => this.set({ left: { ...this.state.left, [coach]: left } });
@@ -247,6 +257,7 @@ export class Guide {
   }
 
   dismiss = () => {
+    this.noteAll();
     if (this.pending?.run === this.run || this.state.others.length) cancel(this.run).catch(console.error);
     this.run++;
     this.asking = false;
@@ -275,7 +286,7 @@ export class Guide {
     clearTimeout(this.hideTimer);
     const run = ++this.run;
     this.question = question;
-    const coach = this.state.settings?.coach ?? "claude";
+    this.unnoted = [];
     // Our own drawing must be gone before the screenshot is taken.
     const wasVisible = this.state.phase !== "idle";
     const words = this.state.settings?.captions !== false || !!question.trim();
@@ -301,6 +312,7 @@ export class Guide {
     if (!this.current(run)) return;
     if (answer.busy) return this.show("error", "上一次分析还没结束，请稍等", [], undefined, 3);
     if (answer.error) {
+      this.noteAll();
       if (auto) this.setAuto(false);
       return this.show("error", answer.error, [], undefined, 6);
     }
@@ -312,7 +324,7 @@ export class Guide {
     const marks = this.screen === "moving" ? [] : answer.marks ?? [];
     this.autoAnswer = auto;
     this.set({ lastHint: answer.hint ?? "" });
-    if (answer.hint) this.note(coach, answer.hint);
+    this.noteAll(answer.hint ? [{ hint: answer.hint }] : [], answer.scene);
     if (!this.state.words) {
       if (marks.length || auto) this.set({ hintRead: true });
       else this.set({ words: true }); // the player pressed the button and would see nothing at all
