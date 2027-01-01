@@ -28,6 +28,7 @@ for line in sys.stdin:
     out(type="stream_event", event={"type": "message_start"})
     for part in (answer[:30], answer[30:]):
         out(type="stream_event", event={"type": "content_block_delta", "delta": {"type": "text_delta", "text": part}})
+    out(type="rate_limit_event", rate_limit_info={"status": "allowed", "rateLimitType": "five_hour", "resetsAt": 9, "unifiedWindows": {"five_hour": {"utilization": 0.88, "resetsAt": 9}, "seven_day": {"utilization": 0.5, "resetsAt": 99}}})
     out(type="result", subtype="success", result=answer)
 """
 
@@ -56,6 +57,7 @@ for line in sys.stdin:
         if "asks: fail" in text: done("failed", {"message": "no", "codexErrorInfo": "usageLimitExceeded"}); continue
         out(id=900, method="item/commandExecution/requestApproval", params={})
         assert "error" in json.loads(sys.stdin.readline())
+        out(method="account/rateLimits/updated", params={"rateLimits": {"limitId": "codex", "primary": {"usedPercent": 90, "windowDurationMins": 300, "resetsAt": 9}, "secondary": None}})
         answer = json.dumps({"hint": f"thread {threads} {p.get('effort')} notes " + ("yes" if "N1" in text else "no"), "marks": [], "notes": "N1"})
         for part in (answer[:18], answer[18:]): out(method="item/agentMessage/delta", params={"itemId": "a", "delta": part})
         out(method="item/completed", params={"item": {"type": "agentMessage", "id": "a", "text": answer}})
@@ -230,6 +232,7 @@ class Unit(unittest.TestCase):
                 self.assertEqual((first["hint"], p.notes["G"]), ("turn 1 notes no", "N1"))
                 self.assertNotIn("notes", first)
                 self.assertIn(("partial", 1, "ja", "turn 1", []), events)
+                self.assertIn(("left", "claude", [[12, 9], [50, 99]]), events)
                 second = await p.analyze("G", "", False, 2)
                 self.assertEqual(second["hint"], "turn 1 notes yes so far ja")  # it forgot turn 1 but has the notes
                 asked = await p.analyze("G", "pourquoi ?", False, 5)
@@ -278,6 +281,7 @@ class Unit(unittest.TestCase):
                 self.assertEqual((await p.analyze("G", "", False, 11))["hint"], "thread 1 low notes no")
                 pid = p.worker.proc.pid
                 self.assertIn(("partial", 11, "", "thread 1", []), events)
+                self.assertIn(("left", "codex", [[10, 9]]), events)
                 self.assertEqual((await p.analyze("G", "", False, 12))["hint"], "thread 2 low notes yes")
                 slow = asyncio.create_task(p.analyze("G", "slow", False, 13))
                 await asyncio.sleep(.3)
@@ -299,6 +303,9 @@ class Unit(unittest.TestCase):
     def test_antigravity(self):
         """Against a fake agy: finding it, no tools, streaming, a fresh session each time, cancelling, its errors, nothing left behind."""
         home = fake_home(agy=FAKE_AGY)
+        os.makedirs(home + "/.gemini/antigravity-cli")
+        sign_in = home + "/.gemini/antigravity-cli/antigravity-oauth-token"
+        open(sign_in, "w").close()
         def mode(text):
             with open(home + "/.local/bin/mode", "w") as f:
                 f.write(text)
@@ -322,6 +329,7 @@ class Unit(unittest.TestCase):
                 self.assertEqual((await p.analyze("G", "", False, 41))["hint"], "session 1 low notes no")
                 self.assertTrue([e for e in events if e[:3] == ("partial", 41, "ja")])
                 pid = p.worker.proc.pid
+                self.assertEqual(os.readlink(p.worker.folder + "/gemini/antigravity-cli/antigravity-oauth-token"), sign_in)
                 self.assertEqual((await p.analyze("G", "", False, 42))["hint"], "session 2 low notes yes")
                 slow = asyncio.create_task(p.analyze("G", "slow", False, 43))
                 await asyncio.sleep(.3)
@@ -342,6 +350,7 @@ class Unit(unittest.TestCase):
                 main.capture, main.decky.DECKY_USER_HOME = real, old_home
                 await p._unload()
             self.assertEqual(os.listdir(main.scratch_dir("agy")), [])
+            self.assertTrue(os.path.exists(sign_in))  # only the link went away
         asyncio.run(go())
 
     def test_second_voice(self):
@@ -425,6 +434,12 @@ class Unit(unittest.TestCase):
                 "print('{\"loggedIn\": true}')", "print('{\"loggedIn\": false}'); exit(1)", "print('what?'); exit(1)")]
         self.assertEqual(asyncio.run(go()), ["ready", "signed_out", "ready"])
 
+    def test_left(self):
+        self.assertEqual(main.claude_left({"status": "allowed", "rateLimitType": "five_hour"}), {})  # not told
+        self.assertEqual(main.claude_left({"status": "allowed_warning", "rateLimitType": "seven_day", "utilization": .8, "resetsAt": 5}), {"seven_day": [20, 5]})
+        self.assertEqual(main.claude_left({"status": "rejected", "rateLimitType": "five_hour", "resetsAt": 5}), {"five_hour": [0, 5]})
+        self.assertEqual(main.codex_left({"limitId": "other", "primary": {"usedPercent": 99}}), {})
+
     def test_codex_problem(self):
         self.assertIn("codex login", main.codex_problem({"message": "x", "codexErrorInfo": {"httpConnectionFailed": {"httpStatusCode": 401}}}))
         self.assertIn("换一个", main.codex_problem({"message": "The model x is not supported", "codexErrorInfo": "badRequest"}))
@@ -479,7 +494,7 @@ class Live(unittest.TestCase):
                 first = p.worker
                 for _ in range(2):
                     r = await p.analyze("Test", "红色的门在哪里？请圈出来")
-                    print(r)
+                    print(r, "left:", p.left)
                     m = r["marks"][0]
                     for k, want in (("x1", 900/1280), ("y1", .25), ("x2", 1100/1280), ("y2", .75)):
                         self.assertAlmostEqual(m[k], want, delta=.04)

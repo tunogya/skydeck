@@ -41,6 +41,8 @@ export interface Colors { crab: string; logo: string; error: string; lanes: [Lan
 export interface Lane { text: string; edge: string; crab: string; logo: string }
 /** What an AI that is not the main coach has to say. */
 export interface Second { coach: CoachId; lang: string; hint: string; done: boolean; read: boolean }
+/** What is left of a limit of someone's plan: percent, and when it starts anew, in seconds since 1970. */
+export type Left = [percent: number, resets: number | null];
 type Screen = "same" | "moving" | "replaced";
 interface Look { changed?: boolean; settled?: boolean; error?: string }
 /** x1, y1, x2, y2 as fractions of the screen */
@@ -57,6 +59,7 @@ export interface State {
   voices: Second[];
   lastVoices: Second[];
   problems: Partial<Record<CoachId, string>>; // of those others
+  left: Partial<Record<CoachId, Left[]>>; // as of the last answer
   seconds?: number;
   colors: Colors;
   auto: boolean;
@@ -92,7 +95,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export class Guide {
   state: State = { phase: "idle", lang: "", hint: "", lastHint: "", hintRead: false, run: 0, marks: [], auto: false, looking: false,
-    others: [], voices: [], lastVoices: [], problems: {},
+    others: [], voices: [], lastVoices: [], problems: {}, left: {},
     colors: { crab: "#d97757", logo: "#ffffff", error: "#ff6b6b", lanes: [LANE, LANE, LANE] } };
   private listeners = new Set<() => void>();
   private hideTimer?: ReturnType<typeof setTimeout>;
@@ -111,6 +114,7 @@ export class Guide {
     addEventListener("captured", this.onCaptured);
     addEventListener("partial", this.onPartial);
     addEventListener("second", this.onSecond);
+    addEventListener("left", this.onLeft);
     addEventListener("button", this.onButton);
     getSettings().then((settings) => this.set({ settings })).catch(console.error);
   }
@@ -122,6 +126,7 @@ export class Guide {
     removeEventListener("captured", this.onCaptured);
     removeEventListener("partial", this.onPartial);
     removeEventListener("second", this.onSecond);
+    removeEventListener("left", this.onLeft);
     removeEventListener("button", this.onButton);
     this.listeners.clear();
   }
@@ -156,6 +161,8 @@ export class Guide {
     this.set({ voices: [...rest(voices), ...now], ...(done ? { lastVoices: [...rest(lastVoices), ...now] } : {}) });
     this.rest();
   };
+
+  private onLeft = (coach: CoachId, left: Left[]) => this.set({ left: { ...this.state.left, [coach]: left } });
 
   onSecondRead = (coach: CoachId) => {
     this.set({ voices: this.state.voices.map((v) => v.coach === coach ? { ...v, read: true } : v) });

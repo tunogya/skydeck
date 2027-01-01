@@ -1,7 +1,7 @@
 import * as DeckyUI from "@decky/ui";
 import { FC, useCallback, useEffect, useRef, useState } from "react";
 import { hintFont, isRightToLeft, loadHintFont, plainFont } from "./font";
-import { Area, CoachId, currentGame, guide, Lane, Mark, useGuide } from "./guide";
+import { Area, CoachId, currentGame, guide, Lane, Left, Mark, useGuide } from "./guide";
 
 // Steam's own hook that keeps its UI layer composited over the running game.
 // "Notification" is the level toasts use: visible, but the game keeps the input.
@@ -153,12 +153,29 @@ const Caption: FC<{ text: string; lang: string; lane: number; colors: Lane; sign
   );
 };
 
+const LOW = 25; // percent; with more than this left nobody needs to know
+
+/** What is left of the plan, if that is little. Goes away by itself when the limit starts anew. */
+const useLow = (left: Left[]) => {
+  const [, again] = useState(0);
+  const now = Date.now() / 1000;
+  const low = left.filter(([percent, resets]) => percent <= LOW && (!resets || resets > now));
+  const next = Math.min(...low.map(([, resets]) => resets ?? Infinity));
+  useEffect(() => {
+    if (next === Infinity) return;
+    const timer = setTimeout(() => again((n) => n + 1), Math.min((next - Date.now() / 1000) * 1000 + 500, 2 ** 31 - 1));
+    return () => clearTimeout(timer);
+  });
+  return low.length ? Math.ceil(Math.min(...low.map(([percent]) => percent))) : undefined;
+};
+
 type Mood = "resting" | "thinking" | "failed";
 
 /** The crab, or the logo of the coach in use, has one fixed place at the edge of the screen. What went wrong stands
  * next to it, or below it at the top centre, so that it never moves itself. */
-const Mascot: FC<{ coach: CoachId; place: string; mood: Mood; color: string; logo: string; text: string }> = (
-  { coach, place, mood, color, logo, text }) => {
+const Mascot: FC<{ coach: CoachId; place: string; mood: Mood; color: string; logo: string; text: string; left: Left[] }> = (
+  { coach, place, mood, color, logo, text, left }) => {
+  const low = useLow(left);
   const right = place.endsWith("right");
   const centre = place === "top-center";
   const horizontal = centre ? { left: "50%", transform: "translateX(-50%)", width: "max-content" }
@@ -172,6 +189,11 @@ const Mascot: FC<{ coach: CoachId; place: string; mood: Mood; color: string; log
       color, fontSize: 22, fontWeight: 600, lineHeight: "30px",
     }}>
       {coach === "claude" ? <Crab color={color} mood={mood} /> : <Logo path={LOGOS[coach]} color={logo} mood={mood} />}
+      {low !== undefined && <div className={INK} style={{
+        fontSize: 15, lineHeight: "18px", whiteSpace: "nowrap", opacity: 0.8, color: coach === "claude" ? color : logo,
+        // at the top centre it hangs on the side, so that the sign stays in the middle
+        ...(centre ? { position: "absolute", left: `calc(50% + ${coach === "claude" ? 33 : 24}px)`, top: 9 } : {}),
+      }}>剩 {low}%</div>}
       {text && <div>{text}</div>}
     </div>
   );
@@ -218,7 +240,7 @@ const Shape: FC<{ mark: Mark; lang: string }> = ({ lang, mark: { type, label, x1
 };
 
 export const Overlay: FC = () => {
-  const { phase, lang, hint, hintRead, run, marks, colors, looking, settings, others, voices } = useGuide();
+  const { phase, lang, hint, hintRead, run, marks, colors, looking, settings, others, voices, left } = useGuide();
   const inGame = useInGame();
   const root = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
@@ -247,7 +269,7 @@ export const Overlay: FC = () => {
       {marks.map((mark, i) => <Shape key={i} mark={mark} lang={lang} />)}
       <Mascot coach={coach} place={settings?.crab ?? "top-center"} mood={mood} logo={colors.logo}
         color={phase === "error" ? colors.error : own}
-        text={phase === "error" ? hint : ""} />
+        text={phase === "error" ? hint : ""} left={left[coach] ?? []} />
       {caption && <Caption key={run} text={hint} lang={lang} lane={0} colors={colors.lanes[0]} sign={others.length ? coach : undefined} onRead={guide.onHintRead} />}
       {busy && voices.filter((v) => v.hint && !v.read && others.includes(v.coach)).map((v) => {
         const lane = others.indexOf(v.coach) + 1;
