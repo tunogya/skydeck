@@ -152,9 +152,16 @@ class Unit(unittest.TestCase):
                     return "box_2d" in f.read()
             finally:
                 main.shutil.rmtree(w.folder)
-        async def check():
-            jpeg = await main.run("/usr/bin/ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=c=red:s=320x200", "-frames:v", "1", "-f", "mjpeg", "-")
-            self.assertEqual(main.jpeg_size(await main.squared(jpeg)), (320, 320))
+        async def check():  # with a stand-in, as not every computer has ffmpeg; test_live_marks uses the real one
+            async def fake(path, *args):
+                with open(path, "rb") as f:
+                    return f.read(), args[1]
+            real, main.ffmpeg = main.ffmpeg, fake
+            try:
+                self.assertEqual(await main.squared(b"jpeg"), (b"jpeg", "pad='max(iw,ih)':'max(iw,ih)':-1:-1"))
+            finally:
+                main.ffmpeg = real
+            self.assertEqual(os.listdir(main.scratch_dir("shot")), [])
         asyncio.run(check())
         self.assertEqual([told(m) for m in ("", "gemini-helium", "claude-sonnet")], [True, True, False])
 
