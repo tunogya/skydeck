@@ -1,7 +1,7 @@
 import { addEventListener, callable, removeEventListener } from "@decky/api";
 import { Navigation, Router } from "@decky/ui";
 import { useEffect, useState } from "react";
-import { noteReplies, Reply } from "./steamNotes";
+import { noteReplies, noteTitle, Reply, startNewNote } from "./steamNotes";
 
 export interface Mark {
   type: "circle" | "box";
@@ -38,7 +38,7 @@ export interface Settings {
   goals: Record<string, string>;
 }
 interface Answer {
-  lang?: string; hint?: string; scene?: string; marks?: Mark[]; seconds?: number;
+  lang?: string; hint?: string; title?: string; scene?: string; marks?: Mark[]; seconds?: number;
   error?: string; busy?: boolean; cancelled?: boolean;
 }
 /** Chosen by the backend to stand out from what is behind the words on the last screenshot. */
@@ -78,12 +78,12 @@ export interface State {
 
 const getSettings = callable<[], Settings>("get_settings");
 const setSetting = callable<[key: string, value: unknown], Settings>("set_setting");
-const analyze = callable<[game: string, question: string, auto: boolean, run: number, steamLang: string], Answer>("analyze");
+const analyze = callable<[game: string, question: string, auto: boolean, run: number, steamLang: string, noteTitle: string], Answer>("analyze");
 const look = callable<[covered: Area[]], Look>("look");
 const cancel = callable<[run: number], void>("cancel");
 export const getCoaches = callable<[], Coach[]>("get_coaches");
 export const getNotes = callable<[game: string], string>("get_notes");
-export const clearNotes = callable<[game: string], string>("clear_notes");
+const clearMemory = callable<[game: string], string>("clear_notes");
 /** One press instead of typing; the backend knows them by these names. */
 export const FOLLOW_UPS: Record<string, string> = { "/why": "为什么？", "/other": "还有别的办法吗？" };
 const LANE: Lane = { text: "#ffffff", edge: "#1c0f0a", crab: "#d97757", logo: "#ffffff" };
@@ -103,6 +103,9 @@ const steamLanguage = async (): Promise<string> => {
   }
 };
 const KEEP_SECONDS = 120; // marks stay while the player acts on them; a tap closes them sooner
+const TITLE_MS = 1500; // the answer matters more than the title of a note
+const TWICE_MS = 500; // between two taps
+const ASK_ON_MS = 10 * 60_000; // later, two taps are more likely meant for the game
 const LOOK_MS = 2000; // pause between two looks at the screen
 const MOVING_MS = 8000; // when the picture never settles, ask anyway after this long
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -118,6 +121,8 @@ export class Guide {
   private asking: "auto" | "manual" | false = false;
   private pending?: { run: number; answer: Promise<Answer> }; // a dismissed request may still be releasing the backend
   private lastAsked = 0;
+  private lastTap = 0;
+  private answeredAt = 0;
   private question = ""; // of the current run
   private unnoted?: Reply[]; // what the others said before the coach has named the scene; afterwards undefined
   private autoAnswer = false; // the answer on screen came from auto mode
@@ -204,20 +209,32 @@ export class Guide {
   };
 
   /** Captions pass quickly; the Steam notes keep them. */
-  private note(replies: Reply[], scene = "", question = "") {
+  private note(replies: Reply[], title = "", scene = "", question = "") {
     const { game, settings } = this.state;
     if (!replies.length || !settings?.steam_notes || !game.name) return;
-    noteReplies(game, replies, scene, question).then(() => this.set({ notesFailed: false }), (e) => {
+    noteReplies(game, replies, title, scene, question).then(() => this.set({ notesFailed: false }), (e) => {
       console.error("[Skydeck] could not write the Steam notes", e);
       this.set({ notesFailed: true });
     });
   }
 
+  private async noteTitle() {
+    const { game, settings } = this.state;
+    if (!settings?.steam_notes || !game.name) return "";
+    return Promise.race([noteTitle(game).catch(() => ""), sleep(TITLE_MS).then(() => "")]);
+  }
+
+  /** For a new run: the coach forgets the old one, and its replies go to a new note. */
+  clearMemory = () => {
+    startNewNote(this.state.game);
+    return clearMemory(this.state.game.name);
+  };
+
   /** The coach is done, or will not answer any more: write down what there is. */
-  private noteAll(own: Reply[] = [], scene = "") {
+  private noteAll(own: Reply[] = [], title = "", scene = "") {
     const replies = [...own, ...this.unnoted ?? []];
     this.unnoted = undefined;
-    this.note(replies, scene, this.question);
+    this.note(replies, title, scene, this.question);
   }
 
   private onLeft = (coach: CoachId, left: Left[]) => this.set({ left: { ...this.state.left, [coach]: left } });
@@ -245,8 +262,13 @@ export class Guide {
   }
 
   private onButton = (kind: "hold" | "tap") => {
-    if (kind === "hold") this.ask();
-    else if (this.asking || this.state.phase !== "idle") this.dismiss();
+    if (kind === "hold") return void this.ask();
+    const now = Date.now();
+    const twice = now - this.lastTap < TWICE_MS;
+    // A tap that stops an analysis is no first half: the last hint is not the one the player was waiting for.
+    this.lastTap = twice || this.asking ? 0 : now;
+    if (this.asking || this.state.phase !== "idle") this.dismiss();
+    if (twice && this.state.lastHint && now - this.answeredAt < ASK_ON_MS) this.ask("/why");
   };
 
   async save<K extends keyof Settings>(key: K, value: Settings[K]) {
@@ -298,10 +320,10 @@ export class Guide {
     try {
       // Accept a new hold immediately, but don't send it until the old analyze() has finished.
       if (this.pending) await this.pending.answer.catch(() => {});
-      const language = await steamLanguage();
+      const [language, title] = await Promise.all([steamLanguage(), this.noteTitle()]);
       if (!this.current(run)) return;
       this.screen = "same" as Screen; // changes while we wait
-      this.pending = { run, answer: analyze(this.state.game.name, question, auto, run, language) };
+      this.pending = { run, answer: analyze(this.state.game.name, question, auto, run, language, title) };
       this.watchScreen(run, !again).catch(console.error);
       answer = await this.pending.answer;
     } catch (e) {
@@ -325,8 +347,9 @@ export class Guide {
     // While everything moves, the words still help but the marks would point at the wrong place.
     const marks = this.screen === "moving" ? [] : answer.marks ?? [];
     this.autoAnswer = auto;
+    this.answeredAt = Date.now();
     this.set({ lastHint: answer.hint ?? "" });
-    this.noteAll(answer.hint ? [{ hint: answer.hint }] : [], answer.scene);
+    this.noteAll(answer.hint ? [{ hint: answer.hint }] : [], answer.title, answer.scene);
     if (!this.state.words) {
       if (marks.length || auto) this.set({ hintRead: true });
       else this.set({ words: true }); // the player pressed the button and would see nothing at all
