@@ -16,18 +16,34 @@ export const plainFont = (lang: string) => noto(
     : /^zh-(.*-)?(HK|MO)\b/i.test(lang) ? "HK" : /^zh-(Hant|TW)\b/i.test(lang) ? "TC" : "SC");
 /** Smiley Sans has every letter of the Latin, Cyrillic and Greek alphabets and of Simplified Chinese. Languages
  * it has only in part keep to the plain font, so that one sentence never mixes the two. */
-export const hintFont = (lang: string) => /^(ja|ko|zh-(.*-)?(Hant|TW|HK|MO))\b/i.test(lang) ? plainFont(lang)
+const usesPlainFont = (lang: string) => /^(ja|ko|zh-(.*-)?(Hant|TW|HK|MO))\b/i.test(lang);
+export const hintFont = (lang: string) => usesPlainFont(lang) ? plainFont(lang)
   : `${Object.keys(PARTS).map((name) => `"${name}"`).join(", ")}, ${plainFont(lang)}`;
 export const isRightToLeft = (lang: string) => /^(ar|fa|he|ur)\b/i.test(lang);
 
+/** The mascot needs no fonts. Most English captions only need the small Latin subset. */
+export const neededFonts = (captions: { lang: string; text: string }[]): "none" | "latin" | "all" => {
+  let latinOnly = false;
+  for (const { lang, text } of captions) {
+    if (!text || usesPlainFont(lang)) continue;
+    if (/[^\u0000-\u00ff\u2013\u2014\u2018-\u201a\u201c-\u201e\u2026]/.test(text)) return "all";
+    latinOnly = true;
+  }
+  return latinOnly ? "latin" : "none";
+};
+
 /** Steam draws in several windows, and each has its own fonts. Until they are ready, the plain font shows. */
-export const loadHintFont = (doc: Document) => {
+export const loadHintFont = (doc: Document, needed: ReturnType<typeof neededFonts>) => {
+  if (needed === "none") return;
   const Face = (doc.defaultView as (Window & typeof globalThis) | null)?.FontFace;
-  const present = new Set(Array.from(doc.fonts as unknown as Iterable<FontFace>, (face) => face.family.replace(/"/g, "")));
   if (!Face) return;
+  const present = new Set(Array.from(doc.fonts as unknown as Iterable<FontFace>, (face) => face.family.replace(/"/g, "")));
   for (const [name, base64] of Object.entries(PARTS)) {
-    if (present.has(name)) continue;
-    const face = new Face(name, Uint8Array.from(atob(base64), (c) => c.charCodeAt(0)));
+    if (present.has(name) || (needed === "latin" && name !== "Skydeck Latin")) continue;
+    const binary = atob(base64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    const face = new Face(name, bytes);
     doc.fonts.add(face);
     face.load().catch((e) => console.error("[Skydeck]", e));
   }

@@ -1,7 +1,7 @@
 import { addEventListener, removeEventListener } from "@decky/api";
 import * as DeckyUI from "@decky/ui";
 import { CSSProperties, FC, useCallback, useEffect, useRef, useState } from "react";
-import { hintFont, isRightToLeft, loadHintFont, plainFont } from "./font";
+import { hintFont, isRightToLeft, loadHintFont, neededFonts, plainFont } from "./font";
 import { Area, CoachId, guide, Lane, Left, Mark, useGuide } from "./guide";
 
 // Steam's own hook that keeps its UI layer composited over the running game.
@@ -284,10 +284,6 @@ export const Overlay: FC = () => {
     guide.inkAreas = () => inkAreas(root.current);
     return () => { guide.inkAreas = () => []; };
   }, []);
-  const attach = useCallback((el: HTMLDivElement | null) => {
-    root.current = el;
-    if (el) loadHintFont(el.ownerDocument);
-  }, []);
   const atRest = !!game.name && !!settings?.crab_idle;
   const busy = recording || !!notice || phase === "thinking" || phase === "showing" || phase === "error";
   const problem = notice || (phase === "error" ? hint : "");
@@ -306,6 +302,11 @@ export const Overlay: FC = () => {
     if (v.hint && (pinned || !v.read) && lane > first)
       captions.push({ run, text: v.hint, lang: v.lang, lane, colors: inLane(lane), sign: v.coach, onRead: () => guide.onSecondRead(v.coach) });
   }
+  const fonts = neededFonts(captions);
+  const attach = useCallback((el: HTMLDivElement | null) => {
+    root.current = el;
+    if (el) loadHintFont(el.ownerDocument, fonts);
+  }, [fonts]);
   // gamescope only takes a screenshot when a new frame arrives, and a still menu never sends
   // any. One faint blinking pixel does.
   const tick = looking || snapping || phase === "capturing";

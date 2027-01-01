@@ -364,6 +364,58 @@ test("automatic guidance looks no more often than is of use", async t => {
   assert.equal(looks, 0);
 });
 
+test("long idle periods slow down checks, motion and manual questions restore fast checks", async t => {
+  const looks = [];
+  let picture = { changed: false, settled: true };
+  const { guide, tap, requests } = setup(t, {
+    get_settings: async () => ({ captions: true, interval: 10 }),
+    look: async () => { looks.push(Date.now()); return picture; },
+  });
+  guide.setAuto(true);
+  await pass(t, 180);
+  const gaps = looks.slice(1).map((at, i) => at - looks[i]);
+  assert.deepEqual([...new Set(gaps)], [2000, 5000, 10000, 15000]);
+  assert.equal(gaps.at(-1), 15000);
+  assert.equal(requests.length, 0);
+  picture = { changed: true, settled: false };
+  await pass(t, 10); // 183 s, then 185 s, 187 s, 189 s
+  assert.equal(looks.at(-1) - looks.at(-2), 2000);
+  picture = { changed: false, settled: true };
+  await pass(t, 140);
+  const before = looks.length;
+  await tap();
+  assert.equal(requests.length, 1);
+  requests[0].resolve({ hint: "ok" });
+  await nextTurn();
+  guide.dismiss();
+  await pass(t, 4);
+  assert.ok(looks.length > before);
+});
+
+test("only visible comments need fonts, once per document and subset", () => {
+  const exports = {};
+  const require = name => ({ default: Buffer.from(name).toString("base64") });
+  runInNewContext(compile("font"), { exports, require, atob, console });
+  const { neededFonts, loadHintFont } = exports;
+  class FontFace {
+    constructor(family, bytes) {
+      this.family = family;
+      assert.match(Buffer.from(bytes).toString(), /smiley-sans/);
+    }
+    async load() {}
+  }
+  const doc = { defaultView: { FontFace }, fonts: new Set() };
+  const show = (...captions) => loadHintFont(doc, neededFonts(captions));
+  show();
+  show({ lang: "ja", text: "左" }, { lang: "zh-Hant", text: "開門" });
+  assert.equal(doc.fonts.size, 0);
+  show({ lang: "en", text: "Go left…" });
+  assert.deepEqual([...doc.fonts].map(f => f.family), ["Skydeck Latin"]);
+  show({ lang: "en", text: "Use 火球" });
+  show({ lang: "zh", text: "火球" });
+  assert.equal(doc.fonts.size, 5);
+});
+
 test("automatic guidance pauses at the hourly limit and when the plan runs low", async t => {
   const { guide, requests, events } = setup(t, { get_settings: async () => ({ captions: true, coach: "claude", interval: 10, auto_limit: 2 }) });
   const answer = async () => { requests.at(-1).resolve({ hint: "x" }); await nextTurn(); guide.dismiss(); };

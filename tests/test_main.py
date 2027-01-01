@@ -1,4 +1,4 @@
-import asyncio, json, os, re, subprocess, sys, tempfile, types, unittest
+import asyncio, contextlib, json, os, re, shutil, subprocess, sys, tempfile, types, unittest
 from unittest.mock import AsyncMock, patch
 
 TMP = tempfile.mkdtemp()
@@ -170,6 +170,55 @@ class Unit(unittest.TestCase):
         alone, both = main.color_marks([dict(mark, y2=.4)], half), main.color_marks([dict(mark, y2=.4), low], half)
         self.assertEqual(alone[0], both[0]); self.assertNotEqual(both[0]["color"], both[1]["color"])
         self.assertTrue(color(half, x1=1, x2=1, y1=1, y2=1))  # a point in the last corner
+
+    def test_color_cache_is_per_picture_and_position(self):
+        thumb = bytes(main.THUMB_W * main.THUMB_H * 3)
+        mark = {"x1": .2, "y1": .1, "x2": .4, "y2": .4}
+        cache = {}
+        with patch.object(main, "lab", wraps=main.lab) as lab:
+            first = main.color_marks([dict(mark)], thumb, cache)[0]
+            calls = lab.call_count
+            same = main.color_marks([dict(mark, label="new")], thumb, cache)[0]
+            self.assertEqual((same["color"], lab.call_count), (first["color"], calls))
+            main.color_marks([dict(mark, y2=.8)], thumb, cache)
+            self.assertGreater(lab.call_count, calls)
+        yellow = bytes((255, 210, 60)) * (main.THUMB_W * main.THUMB_H)
+        self.assertNotEqual(first["color"], main.color_marks([dict(mark)], yellow, {})[0]["color"])
+
+    @unittest.skipUnless(shutil.which("ffmpeg"), "requires ffmpeg")
+    def test_single_decode(self):
+        async def go(path):
+            @contextlib.asynccontextmanager
+            async def screen(wait):
+                yield path
+            exe = shutil.which("ffmpeg")
+            with patch.object(main, "screenshot", screen), patch.object(main, "FFMPEG", exe):
+                for size, expected in (("320x200", (320, 200)), ("1920x1080", (1280, 720))):
+                    await main.run(exe, "-v", "error", "-y", "-f", "lavfi", "-i", f"testsrc=size={size}",
+                                   "-frames:v", "1", "-pix_fmt", "rgba", path)
+                    with patch.object(main, "run", wraps=main.run) as run:
+                        jpeg, w, h, thumb = await main.capture()
+                        run.assert_awaited_once()
+                    self.assertEqual((w, h), expected)
+                    self.assertEqual(main.jpeg_size(jpeg), expected)
+                    self.assertEqual(thumb, await main.thumbnail(path))
+                    self.assertEqual(await main.glance(), main.grey(thumb))
+        with tempfile.TemporaryDirectory() as folder:
+            asyncio.run(go(os.path.join(folder, "screen.png")))
+            self.assertEqual(os.listdir(folder), ["screen.png"])
+
+    def test_capture_closes_thumbnail_on_failure(self):
+        @contextlib.asynccontextmanager
+        async def screen(wait):
+            yield os.path.join(TMP, "screen.png")
+        async def go():
+            with patch.object(main, "screenshot", screen), patch.object(main, "run", return_value=b"jpeg") as run:
+                with self.assertRaisesRegex(main.GuideError, "缩略图"):
+                    await main.capture()
+                fd, = run.await_args.kwargs["pass_fds"]
+                with self.assertRaises(OSError):
+                    os.fstat(fd)
+        asyncio.run(go())
 
     def test_look(self):
         dark, light = bytes(main.THUMB_W * main.THUMB_H), bytes([200]) * (main.THUMB_W * main.THUMB_H)
@@ -544,6 +593,33 @@ class Unit(unittest.TestCase):
                     others.assert_awaited_with("codex")
             finally:
                 await p._unload()
+        asyncio.run(go())
+
+    def test_second_idle_independently_of_main(self):
+        async def go():
+            p = main.Plugin(); await p._main()
+            stopped = asyncio.Event()
+            primary = p.workers["main"] = types.SimpleNamespace(stop=AsyncMock())
+            other = p.workers["codex"] = types.SimpleNamespace(stop=AsyncMock(side_effect=stopped.set))
+            try:
+                p.busy = True
+                p.voices["codex"] = types.SimpleNamespace(task=asyncio.get_running_loop().create_future())
+                await p._stop_idle("codex")
+                other.stop.assert_not_awaited()
+                timer = p.idle_timers["codex"]
+                p._watch_idle()
+                self.assertIs(p.idle_timers["codex"], timer)
+                self.assertLess(timer.when(), p.idle_timers["main"].when())
+                p.voices["codex"].task.set_result(None)
+                with patch.object(main, "SECOND_IDLE_STOP", 0):
+                    p._watch_idle("codex")
+                    await asyncio.wait_for(stopped.wait(), 1)
+                self.assertTrue(timer.cancelled())
+                self.assertIsNone(p.workers["codex"])
+                primary.stop.assert_not_awaited()
+            finally:
+                await p._unload()
+            self.assertFalse(p.idle_timers)
         asyncio.run(go())
 
     def test_expired_coach_without_opening_menu(self):

@@ -11,6 +11,7 @@ import os
 import re
 import select
 import shutil
+import tempfile
 import threading
 import time
 import wave
@@ -20,6 +21,7 @@ import decky
 SHOT_MAX_W, SHOT_MAX_H = 1280, 800
 ASK_TIMEOUT = 60
 IDLE_STOP = 300  # seconds without a question, after which the AI programs close: together they hold some 0.35 GB
+SECOND_IDLE_STOP = 90  # a second coach can be idle even while the main one is busy
 CANCEL_GRACE = 2  # give the CLI time to acknowledge an interrupt before discarding the worker
 THUMB_W, THUMB_H = 64, 40
 CELL_CHANGED = 24  # brightness steps (of 255) before a thumbnail cell counts as different
@@ -173,10 +175,10 @@ def find_program(name):
     return shutil.which(name, path=clean_env()["PATH"])
 
 
-async def run(*cmd, timeout=10, **env):
+async def run(*cmd, timeout=10, pass_fds=(), **env):
     proc = await asyncio.create_subprocess_exec(
         *cmd, env={**clean_env(), **env}, stdin=asyncio.subprocess.DEVNULL,
-        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, pass_fds=pass_fds)
     try:
         out, err = await asyncio.wait_for(proc.communicate(), timeout)
     except BaseException:
@@ -240,13 +242,18 @@ async def screenshot(wait):
                 os.remove(path)
 
 
-def ffmpeg(path, *args):
-    return run("/usr/bin/ffmpeg", "-v", "error", "-i", path, *args, "-")
+FFMPEG = "/usr/bin/ffmpeg"
+THUMB_OUTPUT = ("-map", "0:v:0", "-vf", f"scale={THUMB_W}:{THUMB_H}:flags=area,format=rgb24",
+                "-threads", "1", "-f", "rawvideo")
+
+
+def ffmpeg(path, *args, pass_fds=()):
+    return run(FFMPEG, "-v", "error", "-filter_threads", "1", "-i", path, *args, "-", pass_fds=pass_fds)
 
 
 def thumbnail(path):
     """THUMB_W x THUMB_H cells, three bytes each: red, green, blue."""
-    return ffmpeg(path, "-vf", f"scale={THUMB_W}:{THUMB_H}:flags=area,format=rgb24", "-f", "rawvideo")
+    return ffmpeg(path, *THUMB_OUTPUT)
 
 
 def grey(thumb):
@@ -285,30 +292,41 @@ def lab(r, g, b):
     return 116 * y - 16, 500 * (x - y), 200 * (y - z)
 
 
-def color_marks(marks, thumb):
+def color_marks(marks, thumb, cache=None):
     """Give each mark a line colour unlike the picture along its edge. Each is judged alone, so that it
     keeps its colour while further marks arrive."""
     for m in marks:
         left, right = (min(int(m[k] * THUMB_W), THUMB_W - 1) for k in ("x1", "x2"))
         top, bottom = (min(int(m[k] * THUMB_H), THUMB_H - 1) for k in ("y1", "y2"))
+        bounds = left, right, top, bottom
+        if cache is not None and bounds in cache:
+            m["color"] = cache[bounds]
+            continue
         edge = {(x, y) for x in range(left, right + 1) for y in (top, bottom)}
         edge |= {(x, y) for y in range(top, bottom + 1) for x in (left, right)}
-        cells = [lab(*thumb[3 * (y * THUMB_W + x):][:3]) for x, y in edge]
+        offsets = (3 * (y * THUMB_W + x) for x, y in edge)
+        cells = [lab(*thumb[i:i + 3]) for i in offsets]
 
         def distance(color):
             own = lab(*bytes.fromhex(color[1:]))
             return sorted(math.dist(own, c) for c in cells)[len(cells) // 5]
         m["color"] = next((c for c in MARK_COLORS if distance(c) >= DISTINCT), None) or max(MARK_COLORS, key=distance)
+        if cache is not None:
+            cache[bounds] = m["color"]
     return marks
 
 
-def readable_color(thumb, area, colors):
-    """The first colour that stands out from nearly all of this part of the picture, else the best one."""
+def brightness(thumb, area):
+    """Sample the background once for all the palettes in this area."""
     x1, y1, x2, y2 = area
-    cells = [luminance(*thumb[3 * (y * THUMB_W + x):][:3])
-             for y in range(int(y1 * THUMB_H), max(int(y2 * THUMB_H), int(y1 * THUMB_H) + 1))
-             for x in range(int(x1 * THUMB_W), int(x2 * THUMB_W))]
+    offsets = (3 * (y * THUMB_W + x)
+               for y in range(int(y1 * THUMB_H), max(int(y2 * THUMB_H), int(y1 * THUMB_H) + 1))
+               for x in range(int(x1 * THUMB_W), int(x2 * THUMB_W)))
+    return [luminance(*thumb[i:i + 3]) for i in offsets]
 
+
+def readable_color(cells, colors):
+    """The first colour that stands out from nearly all of this part of the picture, else the best one."""
     def contrast(color):
         own = luminance(*bytes.fromhex(color[1:]))
         all_cells = sorted((max(own, c) + 0.05) / (min(own, c) + 0.05) for c in cells)
@@ -317,14 +335,15 @@ def readable_color(thumb, area, colors):
 
 
 def pick_colors(thumb, place):
-    area = CRAB_AREAS.get(place, CRAB_AREAS["top-center"])
+    icon = brightness(thumb, CRAB_AREAS.get(place, CRAB_AREAS["top-center"]))
 
     def lane(place):
-        text = readable_color(thumb, place, HINT_COLORS)
+        cells = brightness(thumb, place)
+        text = readable_color(cells, HINT_COLORS)
         return {"text": text, "edge": next(c for c in HINT_COLORS if c != text),
-                "crab": readable_color(thumb, place, CRAB_COLORS), "logo": readable_color(thumb, place, LOGO_COLORS)}
-    return {"crab": readable_color(thumb, area, CRAB_COLORS), "logo": readable_color(thumb, area, LOGO_COLORS),
-            "error": readable_color(thumb, area, ERROR_COLORS), "lanes": [lane(place) for place in LANES]}
+                "crab": readable_color(cells, CRAB_COLORS), "logo": readable_color(cells, LOGO_COLORS)}
+    return {"crab": readable_color(icon, CRAB_COLORS), "logo": readable_color(icon, LOGO_COLORS),
+            "error": readable_color(icon, ERROR_COLORS), "lanes": [lane(place) for place in LANES]}
 
 
 async def capture():
@@ -333,8 +352,16 @@ async def capture():
         if not path:
             raise GuideError("截图失败，请确认正处于游戏模式")
         fit = f"scale='min({SHOT_MAX_W},iw)':'min({SHOT_MAX_H},ih)':force_original_aspect_ratio=decrease"
-        jpeg, thumb = await asyncio.gather(
-            ffmpeg(path, "-vf", fit, "-q:v", "3", "-f", "mjpeg"), thumbnail(path))
+        # Both outputs map the same decoded frame. A separate descriptor keeps the
+        # tiny RGB image out of the JPEG stream and is closed even on cancellation.
+        with tempfile.TemporaryFile(dir=os.path.dirname(path)) as rgb:
+            fd = rgb.fileno()
+            jpeg = await ffmpeg(path, *THUMB_OUTPUT, f"pipe:{fd}", "-map", "0:v:0",
+                                "-vf", fit, "-q:v", "3", "-f", "mjpeg", pass_fds=(fd,))
+            rgb.seek(0)
+            thumb = rgb.read()
+        if len(thumb) != 3 * THUMB_W * THUMB_H:
+            raise GuideError("截图缩略图损坏，请再试一次")
         return (jpeg, *jpeg_size(jpeg), thumb)
 
 
@@ -983,7 +1010,7 @@ class Plugin:
             self.settings["captions"] = True
         # one seat for the main coach, and one for each AI when it is a second voice
         self.workers = {seat: None for seat in ("main", *COACHES)}
-        self.idle_timer = self.idle_task = None
+        self.idle_timers, self.idle_tasks = {}, set()
         self.worker_locks = {seat: asyncio.Lock() for seat in self.workers}
         self.voices = {}  # by AI, the last question to it
         self.busy = False
@@ -1023,9 +1050,10 @@ class Plugin:
 
     async def _unload(self):
         self.buttons.stopping.set()
-        if self.idle_timer:
-            self.idle_timer.cancel()
-        if tasks := {voice.task for voice in self.voices.values()} | {t for t in (self.left_task, self.idle_task) if t}:
+        for timer in self.idle_timers.values():
+            timer.cancel()
+        self.idle_timers.clear()
+        if tasks := {voice.task for voice in self.voices.values()} | self.idle_tasks | ({self.left_task} if self.left_task else set()):
             for task in tasks:
                 task.cancel()
             await asyncio.wait(tasks)
@@ -1295,31 +1323,38 @@ class Plugin:
     def worker(self):
         return self.workers["main"]
 
-    def _watch_idle(self):
-        if self.idle_timer:
-            self.idle_timer.cancel()
+    def _watch_idle(self, seat="main"):
+        if timer := self.idle_timers.pop(seat, None):
+            timer.cancel()
+        if self.buttons.stopping.is_set():
+            return
 
         def due():
-            self.idle_task = asyncio.create_task(self._stop_idle())
-        self.idle_timer = self.loop.call_later(IDLE_STOP, due)
+            del self.idle_timers[seat]
+            task = asyncio.create_task(self._stop_idle(seat))
+            self.idle_tasks.add(task)
+            task.add_done_callback(self.idle_tasks.discard)
+        delay = IDLE_STOP if seat == "main" else SECOND_IDLE_STOP
+        self.idle_timers[seat] = self.loop.call_later(delay, due)
 
-    async def _stop_idle(self):
-        """Give the game its memory back. The next question starts them again, which takes a second or two."""
-        for seat in self.workers:
-            async with self.worker_locks[seat]:  # a question that comes now waits, and then gets a new one
-                voice = self.voices.get(seat)
-                if not self.busy and (not voice or voice.task.done()):
-                    await self._drop_worker(seat)
-        if any(self.workers.values()) or self.busy:
-            self._watch_idle()  # one was at work
-        else:
-            self.sounds.clear()
-            self.shots.clear()
-            await self._stop_listener()
+    async def _stop_idle(self, seat):
+        """A main-only question must not keep other AI processes alive."""
+        async with self.worker_locks[seat]:
+            if seat in self.idle_timers:  # used again while we waited for the lock
+                return
+            voice = self.voices.get(seat)
+            if (seat == "main" and (self.busy or self.recorder.proc)) or (voice and not voice.task.done()):
+                self._watch_idle(seat)
+                return
+            await self._drop_worker(seat)
+            if seat == "main" and seat not in self.idle_timers and not self.busy:
+                self.sounds.clear()
+                self.shots.clear()
+                await self._stop_listener()
 
     async def _get_worker(self, game, seat="main", *, settings=None):
         settings = settings or self._for(game)
-        self._watch_idle()
+        self._watch_idle(seat)
         async with self.worker_locks[seat]:
             coach = settings["coach"] if seat == "main" else seat
             model = settings["model" if coach == "claude" else f"{coach}_model"]
@@ -1499,6 +1534,7 @@ class Plugin:
                     coach, voice, before.get(coach), run_id, game, question, jpeg, width, height, steam_lang, bool(heard), settings))
             epoch, shown, first = self.notes_epoch, None, None
             with_marks = settings["marks"] and settings["depth"] != "nudge"
+            mark_colors = {}  # only this screenshot, shared by partial and final replies
 
             def no_order(marks):
                 if settings["depth"] == "point":  # an order to do things in would be the answer
@@ -1509,7 +1545,7 @@ class Plugin:
                 nonlocal shown, first
                 lang, hint, marks = parse_partial(so_far, width, height)
                 no_order(marks)
-                partial = lang, hint, color_marks(marks, thumb) if with_marks else []
+                partial = lang, hint, color_marks(marks, thumb, mark_colors) if with_marks else []
                 if partial != shown and (hint or partial[2]):
                     first = first or time.monotonic() - started
                     shown = partial
@@ -1538,7 +1574,7 @@ class Plugin:
                 return {"cancelled": True}
             answer = parse_answer(text, width, height, name, with_marks)
             no_order(answer["marks"])
-            color_marks(answer["marks"], thumb)
+            color_marks(answer["marks"], thumb, mark_colors)
             notes = answer.pop("notes")
             if notes and epoch == self.notes_epoch:
                 self._save_notes(game, notes)
@@ -1604,6 +1640,7 @@ class Plugin:
                 return await worker.ask(jpeg, text, on_text)
             finally:
                 voice.worker = None
+                self._watch_idle(coach)
         try:
             if before and not before.task.done():  # one process, one question at a time
                 await asyncio.wait({before.task}, timeout=5)

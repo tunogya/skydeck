@@ -133,8 +133,9 @@ const HOLD_MS = 350; // a press that lasts longer is for speaking
 const SPEAK_MS = 800; // but nobody says anything in less than this
 const LOOK_MS = 2000; // pause between two looks at the screen
 const MOVING_MS = 8000; // when the picture never settles, ask anyway after this long
-const CALM_LOOKS = 5; // after this many looks at the same picture, look less often
-const CALM_MS = 5000;
+// Slow down only when nothing new needs guidance and no marks need tracking.
+const idleLookDelay = (stillMs: number) =>
+  stillMs >= 120_000 ? 15_000 : stillMs >= 30_000 ? 10_000 : stillMs >= 10_000 ? 5000 : LOOK_MS;
 const HOUR_MS = 3600_000;
 const PLAN_STOP = 10; // percent left of the plan at which the rest is kept for the player's own questions
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -161,8 +162,7 @@ export class Guide {
   private autoAnswer = false; // the answer on screen came from auto mode
   private changedSince = 0;
   private failedLooks = 0;
-  private calmLooks = 0; // in a row with nothing new
-  private nextLook = 0;
+  private calmSince?: number;
   private autoAsked: number[] = []; // when, in the last hour; all games together
   private screen: Screen = "same"; // compared with the screenshot being analysed
   /** Where our own drawing is, so that it does not count as a change. Set by the overlay. */
@@ -489,6 +489,12 @@ export class Guide {
     if (this.waiting.size) cancel(this.run).catch(console.error);
     this.asking = auto ? "auto" : "manual";
     this.lastAsked = Date.now();
+    this.calmSince = undefined;
+    this.changedSince = 0;
+    if (!auto && this.state.auto) { // don't carry a long idle delay past a button press
+      clearTimeout(this.autoTimer);
+      this.autoTimer = setTimeout(this.autoTick, LOOK_MS);
+    }
     clearTimeout(this.hideTimer);
     const run = ++this.run;
     this.question = typeof question === "string" ? question : "";
@@ -635,7 +641,8 @@ export class Guide {
     if (auto && (this.syncGame() || !this.state.game.name)) return;
     clearTimeout(this.autoTimer);
     this.set({ auto, paused: undefined });
-    this.changedSince = this.failedLooks = this.calmLooks = this.nextLook = 0;
+    this.changedSince = this.failedLooks = 0;
+    this.calmSince = undefined;
     if (auto) {
       warmUp(this.state.game.name).catch(console.error);
       this.autoTimer = setTimeout(this.autoTick, 3000);
@@ -657,7 +664,11 @@ export class Guide {
     } catch (e) {
       console.error("[Skydeck]", e);
     }
-    if (this.state.auto && timer === this.autoTimer) this.autoTimer = setTimeout(this.autoTick, LOOK_MS);
+    if (this.state.auto && timer === this.autoTimer) {
+      const delay = this.calmSince !== undefined && this.state.phase === "idle" && !this.state.paused
+        ? idleLookDelay(Date.now() - this.calmSince) : LOOK_MS;
+      this.autoTimer = setTimeout(this.autoTick, delay);
+    }
   };
 
   /** A screenshot costs some work, so take none while its result would change nothing. */
@@ -666,7 +677,7 @@ export class Guide {
     const paused = this.checkPause(now);
     if (this.state.phase !== "idle") return true; // old marks must go as soon as the picture changes
     const due = this.lastAsked + (this.state.settings?.interval ?? 30) * 1000;
-    return !paused && now >= due - MOVING_MS && now >= this.nextLook;
+    return !paused && now >= due - MOVING_MS;
   }
 
   private checkPause(now: number) {
@@ -686,13 +697,14 @@ export class Guide {
     const now = await this.look();
     if (!this.state.auto || this.asking || this.hold || !this.current(run)) return;
     if (now.error) {
+      this.calmSince = undefined;
       if (++this.failedLooks < 3) return;
       this.setAuto(false);
       return this.show("error", now.error, [], undefined, 6);
     }
     this.failedLooks = 0;
-    this.calmLooks = now.changed && !now.skip ? 0 : this.calmLooks + 1;
-    this.nextLook = this.calmLooks < CALM_LOOKS ? 0 : Date.now() + CALM_MS;
+    if (now.settled === false || (now.changed && !now.skip)) this.calmSince = undefined;
+    else this.calmSince ??= Date.now();
     if (!now.changed) {
       this.changedSince = 0;
       return;
