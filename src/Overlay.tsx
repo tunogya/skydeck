@@ -216,18 +216,10 @@ const useLow = (left: Left[]) => {
 
 type Mood = "resting" | "listening" | "thinking" | "failed";
 
-/** It hangs over the sign without moving it: the coach is watching for what the player spoke of. */
-const Eye: FC<{ color: string }> = ({ color }) => (
-  <svg className={INK} viewBox="0 0 16 10" width={16} height={10} style={{ position: "absolute", top: -7, left: "50%", marginLeft: -8, opacity: 0.8 }}>
-    <path d="M1 5Q8 -2 15 5Q8 12 1 5Z" fill="none" stroke={color} strokeWidth={1.6} />
-    <circle cx={8} cy={5} r={2} fill={color} />
-  </svg>
-);
-
 /** The crab, or the logo of the coach in use, has one fixed place at the edge of the screen. What went wrong stands
  * next to it, or below it at the top centre, so that it never moves itself. */
-const Mascot: FC<{ coach: CoachId; place: string; mood: Mood; color: string; logo: string; text: string; queued: number; left: Left[]; watching: boolean }> = (
-  { coach, place, mood, color, logo, text, queued, left, watching }) => {
+const Mascot: FC<{ coach: CoachId; place: string; mood: Mood; color: string; logo: string; text: string; queued: number; left: Left[] }> = (
+  { coach, place, mood, color, logo, text, queued, left }) => {
   const low = useLow(left);
   const right = place.endsWith("right");
   const centre = place === "top-center";
@@ -241,11 +233,8 @@ const Mascot: FC<{ coach: CoachId; place: string; mood: Mood; color: string; log
       display: "flex", flexDirection: centre ? "column" : right ? "row-reverse" : "row", alignItems: "center", gap: centre ? 2 : 10, maxWidth: "76%",
       color, fontSize: 22, fontWeight: 600, lineHeight: "30px",
     }}>
-      <div style={{ position: "relative" }}>
-        {watching && <Eye color={coach === "claude" ? color : logo} />}
-        {mood === "listening" ? <Wave color={coach === "claude" ? color : logo} />
-          : coach === "claude" ? <Crab color={color} mood={mood} /> : <Logo path={LOGOS[coach]} color={logo} mood={mood} />}
-      </div>
+      {mood === "listening" ? <Wave color={coach === "claude" ? color : logo} />
+        : coach === "claude" ? <Crab color={color} mood={mood} /> : <Logo path={LOGOS[coach]} color={logo} mood={mood} />}
       {queued > 0 && <div className={INK} style={{
         fontSize: 15, lineHeight: "18px", whiteSpace: "nowrap", opacity: 0.8, color: coach === "claude" ? color : logo,
         ...(centre ? { position: "absolute", right: `calc(50% + ${coach === "claude" || mood === "listening" ? 33 : 24}px)`, top: 9 } : {}),
@@ -291,7 +280,7 @@ const Shape: FC<{ mark: Mark; lang: string }> = ({ lang, mark: { type, label, x1
 };
 
 export const Overlay: FC = () => {
-  const { game, phase, lang, hint, hintRead, words, run, activeCoach, marks, colors, looking, settings, recording, snapping, notice, queued, others, voices, lane: first, passing, left, watch } = useGuide();
+  const { game, phase, lang, hint, hintRead, words, run, activeCoach, marks, colors, looking, settings, recording, snapping, notice, queued, others, voices, lane: first, passing, left } = useGuide();
   const root = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     guide.inkAreas = () => inkAreas(root.current);
@@ -332,7 +321,7 @@ export const Overlay: FC = () => {
       {!snapping && marks.map((mark, i) => <Shape key={i} mark={mark} lang={lang} />)}
       <Mascot coach={coach} place={settings?.crab ?? "top-center"} mood={mood} logo={colors.logo}
         color={problem ? colors.error : own} queued={queued}
-        text={problem} left={left[coach] ?? []} watching={!!watch} />
+        text={problem} left={left[coach] ?? []} />
       {!pinned && captions.map((c) => <Caption key={`${c.run} ${c.lane}`} {...c} />)}
       {pinned && captions.length > 0 && <div style={{
         position: "absolute", left: "10%", right: "10%", top: "14%", display: "flex", flexDirection: "column", alignItems: "center", gap: 12,
