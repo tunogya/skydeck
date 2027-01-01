@@ -8,6 +8,7 @@ export interface Mark {
   // fractions of the screen, 0..1
   x1: number; y1: number; x2: number; y2: number;
   step?: number; // order to do things in
+  color?: string; // fits the picture around it
 }
 export interface Settings {
   model: string;
@@ -22,6 +23,8 @@ interface Answer {
   hint?: string; marks?: Mark[]; seconds?: number;
   error?: string; busy?: boolean; cancelled?: boolean;
 }
+/** Chosen by the backend to stand out from what is behind the words on the last screenshot. */
+export interface Colors { crab: string; error: string; hint: string; edge: string }
 type Screen = "same" | "moving" | "replaced";
 interface Look { changed?: boolean; settled?: boolean; error?: string }
 /** x1, y1, x2, y2 as fractions of the screen */
@@ -34,6 +37,7 @@ export interface State {
   run: number;
   marks: Mark[];
   seconds?: number;
+  colors: Colors;
   auto: boolean;
   looking: boolean; // a screenshot is being taken while our drawing may stay up
   settings?: Settings;
@@ -56,7 +60,8 @@ const MOVING_MS = 8000; // when the picture never settles, ask anyway after this
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export class Guide {
-  state: State = { phase: "idle", hint: "", lastHint: "", hintRead: false, run: 0, marks: [], auto: false, looking: false };
+  state: State = { phase: "idle", hint: "", lastHint: "", hintRead: false, run: 0, marks: [], auto: false, looking: false,
+    colors: { crab: "#d97757", error: "#ff6b6b", hint: "#ffffff", edge: "#1c0f0a" } };
   private listeners = new Set<() => void>();
   private hideTimer?: ReturnType<typeof setTimeout>;
   private autoTimer?: ReturnType<typeof setTimeout>;
@@ -97,7 +102,8 @@ export class Guide {
     this.listeners.forEach((fn) => fn());
   }
 
-  private onCaptured = (auto: boolean) => {
+  private onCaptured = (auto: boolean, colors: Colors) => {
+    this.set({ colors });
     if (this.state.phase === "capturing") this.set({ phase: auto ? "idle" : "thinking" });
   };
 

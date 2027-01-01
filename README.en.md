@@ -17,6 +17,7 @@ Skydeck is a [Decky Loader](https://decky.xyz) plugin. It is not built for one p
 - **Automatic guidance**: looks again when the picture has changed and settled, which suits turn-based games. Off by default.
 - **Game notes**: Claude writes down things like your deck, gear and quest for next time. You can read and clear them.
 - **The crab**: sits translucent at the top of the screen. Walking means thinking, red means something went wrong.
+- **Fitting colours**: words and marks pick colours that stand out from the picture behind them. Nothing to adjust.
 
 The plugin only looks at the picture. It does not touch the game's process or play for you.
 
