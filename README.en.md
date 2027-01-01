@@ -12,7 +12,7 @@ Skydeck is a [Decky Loader](https://decky.xyz) plugin. It is not built for one p
 
 ## What it does
 
-- **Advice from the screen**: hold R5 and Claude looks at the current picture. The advice slides across once, like a livestream comment. Circles, boxes and step numbers stay until you tap R5, for two minutes at most.
+- **Advice from the screen**: hold R5 and Claude looks at the current picture. The advice slides across once, like a livestream comment. Circles, boxes and step numbers stay until you tap R5, for two minutes at most. Marks without a number go away when the picture changes.
 - **Typed questions**: ask something specific from the quick access menu, and Claude answers with the picture in view.
 - **Automatic guidance**: looks again when the picture has changed and settled, which suits turn-based games. Off by default.
 - **Game notes**: Claude writes down things like your deck, gear and quest for next time. You can read and clear them.
