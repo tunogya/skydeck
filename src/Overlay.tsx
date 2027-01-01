@@ -278,7 +278,7 @@ const Shape: FC<{ mark: Mark; lang: string }> = ({ lang, mark: { type, label, x1
 };
 
 export const Overlay: FC = () => {
-  const { game, phase, lang, hint, hintRead, words, run, marks, colors, looking, settings, voice, notice, queued, others, voices, lane: first, passing, left } = useGuide();
+  const { game, phase, lang, hint, hintRead, words, run, marks, colors, looking, settings, recording, snapping, notice, queued, others, voices, lane: first, passing, left } = useGuide();
   const root = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     guide.inkAreas = () => inkAreas(root.current);
@@ -289,9 +289,9 @@ export const Overlay: FC = () => {
     if (el) loadHintFont(el.ownerDocument);
   }, []);
   const atRest = !!game.name && !!settings?.crab_idle;
-  const busy = !!voice || !!notice || phase === "thinking" || phase === "showing" || phase === "error";
+  const busy = recording || !!notice || phase === "thinking" || phase === "showing" || phase === "error";
   const problem = notice || (phase === "error" ? hint : "");
-  const mood: Mood = voice === "recording" ? "listening" : problem ? "failed" : voice || phase === "thinking" ? "thinking" : "resting";
+  const mood: Mood = recording ? "listening" : phase === "thinking" ? "thinking" : problem ? "failed" : "resting";
   const coach = settings?.coach ?? "claude";
   const own = coach === "claude" ? colors.crab : colors.logo;
   const pinned = !!settings?.pinned;
@@ -308,16 +308,16 @@ export const Overlay: FC = () => {
   }
   // gamescope only takes a screenshot when a new frame arrives, and a still menu never sends
   // any. One faint blinking pixel does.
-  const tick = looking || phase === "capturing";
+  const tick = looking || snapping || phase === "capturing";
   if (!atRest && !busy && !passing.length) return tick ? <Tick /> : null;
   // The screenshot for the coach is taken while "capturing": only the crab or logo and earlier captions may be on it.
   return (
     <div id="skydeck-overlay" ref={attach} style={{ position: "fixed", inset: 0, zIndex: 7002, pointerEvents: "none" }}>
       <KeepComposited />
       {tick && <Tick />}
-      {marks.map((mark, i) => <Shape key={i} mark={mark} lang={lang} />)}
+      {!snapping && marks.map((mark, i) => <Shape key={i} mark={mark} lang={lang} />)}
       <Mascot coach={coach} place={settings?.crab ?? "top-center"} mood={mood} logo={colors.logo}
-        color={mood === "failed" ? colors.error : own} queued={queued}
+        color={problem ? colors.error : own} queued={queued}
         text={problem} left={left[coach] ?? []} />
       {!pinned && captions.map((c) => <Caption key={`${c.run} ${c.lane}`} {...c} />)}
       {pinned && captions.length > 0 && <div style={{

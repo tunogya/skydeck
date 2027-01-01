@@ -457,19 +457,18 @@ class Unit(unittest.TestCase):
                 await p._unload()
         asyncio.run(go())
 
-    def test_follow_up(self):
+    def test_question_first(self):
+        """What the player asks comes before the picture, and they can ask on about the last hint."""
         async def go():
             p = main.Plugin(); await p._main()
             try:
                 p.last_hint = ("G", "Defend first", main.time.monotonic())
-                for button in main.FOLLOW_UPS:
-                    text = p._question("G", button, 9, 9, "english")
+                for question in ("why?", main.VOICE):
+                    text = p._question("G", question, 9, 9, "english")
                     self.assertIn("Defend first", text)
-                    self.assertIn(main.FOLLOW_UPS[button], text)
-                    self.assertNotIn("The player asks", text)
-                with open("src/guide.ts") as f:
-                    menu = re.search(r"FOLLOW_UPS: .*", f.read())[0]
-                self.assertEqual(re.findall(r'"(/\w+)":', menu), list(main.FOLLOW_UPS))
+                    self.assertIn(main.ASK_RULE, text)
+                self.assertIn(main.SPOKEN, p._question("G", "why?", 9, 9, "english", spoken=True))
+                self.assertNotIn(main.ASK_RULE, p._question("G", "", 9, 9, "english"))
             finally:
                 await p._unload()
         asyncio.run(go())
@@ -489,24 +488,20 @@ class Unit(unittest.TestCase):
                 with patch.object(main, "capture", return_value=shot), patch.object(p, "_get_worker", return_value=worker):
                     self.assertEqual((await p.set_setting("depth", "all"))["depth"], "answer")
                     full = await p.analyze("G")
-                    self.assertEqual((full["depth"], full["marks"][0]["step"]), ("answer", 1))
+                    self.assertEqual(full["marks"][0]["step"], 1)
                     self.assertFalse([x for x in main.LIMITS.values() if x in asked[-1]])
                     await p.set_setting("depth", "nudge")
                     del events[:]
                     first = await p.analyze("G", run_id=5)
-                    self.assertEqual((first["depth"], first["marks"]), ("nudge", []))
+                    self.assertEqual(first["marks"], [])
                     self.assertEqual([e[4] for e in events if e[0] == "partial"], [[]])  # nothing flashes up either
                     self.assertIn(main.LIMITS["nudge"], asked[-1])
-                    self.assertEqual((await p.analyze("G", "/why"))["depth"], "nudge")
                     del events[:]
-                    second = await p.analyze("G", "/more")
+                    await p.set_setting("depth", "point")
+                    second = await p.analyze("G")
                     self.assertFalse([m for e in events if e[0] == "partial" for m in e[4] if "step" in m])
-                    self.assertEqual((second["depth"], len(second["marks"]), "step" in second["marks"][0]), ("point", 1, False))
+                    self.assertEqual((len(second["marks"]), "step" in second["marks"][0]), (1, False))
                     self.assertIn(main.LIMITS["nudge"], p._question("G", "", 9, 9, "english", "second"))  # the others can't point
-                    self.assertEqual((await p.analyze("G", "/more"))["depth"], "answer")
-                    self.assertIn("full answer", asked[-1])
-                    self.assertEqual((await p.analyze("G"))["depth"], "nudge")  # a new question starts over
-                    self.assertEqual(p._depth("H", "/more"), "nudge")  # about a hint in another game
             finally:
                 await p._unload()
         asyncio.run(go())
@@ -620,22 +615,22 @@ class Unit(unittest.TestCase):
         self.assertTrue(main.Buttons.pressed(r, "R5")); self.assertFalse(main.Buttons.pressed(r, "L5"))
 
     def test_every_press_counts_once(self):
-        """On the way down, however long it is held; also two that arrive in one read; not one held from before."""
+        """Down and up, however long it is held; also two that arrive in one read; not one held from before. One that is held when the controller goes counts as let go."""
         def report(down):
             r = bytearray(64); r[0], r[2], r[10] = 1, 9, down
             return bytes(r)
         seen = []
         out, into = os.pipe()
         os.set_blocking(out, False)
-        buttons = main.Buttons(lambda: ("R5", "none"), seen.append)
-        for down in (1, 1, 0, 1, 1, 1, 0, 1, 0):
+        buttons = main.Buttons(lambda: "R5", seen.append)
+        for down in (1, 1, 0, 1, 1, 1, 0, 1, 0, 1):
             os.write(into, report(down))
         buttons.stopping.wait = lambda _=None: buttons.stopping.set()  # one round
         try:
             buttons.watch([out])
         finally:
             os.close(out); os.close(into)
-        self.assertEqual(seen, ["R5", "R5"])
+        self.assertEqual(seen, [True, False] * 3)
 
     def test_talk(self):
         """Codex as the coach hears the recording itself; for Claude it writes the question down and is gone afterwards."""
@@ -683,17 +678,27 @@ print("1\\tbluez_input.AA\\tx\\n2\\talsa_output.a.monitor\\tx\\n3\\talsa_input.d
                 put("mode", "ok"); put("loud", "no"); self.assertIn("没有录到声音", (await say(p))["error"]); put("loud", "yes")
                 await p.start_talk("G"); await p.cancel_talk(); self.assertIsNone(p.recorder.proc)
                 p.settings["coach"] = "claude"
-                self.assertEqual(await say(p), {"question": "怎么 打"})
-                self.assertIsNone(p.listener)
-                put("mode", "mumble"); self.assertIn("没听清", (await say(p))["error"])
-                put("mode", "slow"); await p.start_talk("G"); await asyncio.sleep(.5)
-                worker = await p.listener
-                stopping = asyncio.create_task(p.stop_talk()); await asyncio.sleep(.3); await p.cancel_talk()
-                self.assertEqual(await asyncio.wait_for(stopping, 3), {"cancelled": True}); self.assertFalse(worker.alive())
+                p.sounds.clear()
+                one, two = (await say(p))["question"], (await say(p))["question"]  # the second does not spoil the first
+                answer = await p.analyze("G", one, False, 74)
+                self.assertEqual(answer.get("heard"), "怎么 打", answer); self.assertIsNotNone(p.listener)  # it is needed once more
+                self.assertEqual((await p.analyze("G", two, False, 75)).get("heard"), "怎么 打"); self.assertIsNone(p.listener)
+                put("mode", "mumble"); unheard = await p.analyze("G", (await say(p))["question"], False, 76)
+                self.assertTrue(unheard["unheard"], unheard); self.assertIsNone(p.listener)
+                put("mode", "slow"); question = (await say(p))["question"]
+                asking = asyncio.create_task(p.analyze("G", question, False, 77)); await asyncio.sleep(1); worker = await p.listener
+                await p.cancel(77)
+                self.assertEqual(await asyncio.wait_for(asking, 4), {"cancelled": True}); self.assertFalse(worker.alive())
+                shot = (await p.take_shot([(0, 0, 1, .1)]))["shot"]
+                self.assertIn("截图", (await p.analyze("G", "", False, 78, shot=99))["error"])
+                await p.analyze("G", "", False, 79, shot=shot); self.assertEqual((p.shots, p.asked_covered), ({}, [(0, 0, 1, .1)]))
                 p.coaches = [{"id": "codex", "state": "missing"}]
                 self.assertIn("Codex", (await p.start_talk("G"))["error"])
-                for key, value, now in (("talk_key", "R5", "none"), ("talk_key", "L4", "L4"), ("hotkey", "L4", "R5"), ("talk_key", 3, "L4")):
-                    self.assertEqual((await p.set_setting(key, value))[key], now)
+                for stored, now in (({"hotkey": "R5", "talk_key": "L4"}, "R5"), ({"hotkey": "none", "talk_key": "L4"}, "L4")):
+                    with open(p._path, "w") as f:  # from when speaking had a button of its own
+                        json.dump(stored, f)
+                    self.assertEqual(p._load(), {"hotkey": now})
+                self.assertEqual((await p.set_setting("hotkey", "L4"))["hotkey"], "L4"); self.assertEqual((await p.set_setting("hotkey", 3))["hotkey"], "L4")
             finally:
                 main.capture, main.decky.DECKY_USER_HOME = real, old_home
                 await p._unload(); os.remove(p._path)
@@ -742,7 +747,7 @@ print("1\\tbluez_input.AA\\tx\\n2\\talsa_output.a.monitor\\tx\\n3\\talsa_input.d
             def of(game): s = p._for(game); return s["coach"], s["depth"], s["marks"], s["captions"], s["interval"]
             self.assertEqual(of("A"), ("codex", "point", False, True, 60))
             self.assertEqual(of("B"), ("claude", "nudge", True, False, 60))
-            self.assertEqual(p._depth("A", ""), "point")
+            self.assertEqual(p._for("A")["depth"], "point")
             p.settings = {**main.DEFAULTS, **p._load()}  # after a restart
             self.assertEqual(of("A"), ("codex", "point", False, True, 60))
             await p.set_setting("own", False, "A")

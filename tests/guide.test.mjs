@@ -14,11 +14,12 @@ const outputText = compile("guide"), notesText = compile("steamNotes");
 function setup(t, overrides = {}) {
   t.mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"], now: 1e12 });
   const router = { MainRunningApp: { appid: 1, display_name: "Game" } };
-  const requests = [], cancelled = [], events = {}, noted = [], talked = [];
+  const requests = [], shots = [], cancelled = [], events = {}, noted = [], talked = [];
   const rpc = {
     get_settings: async () => ({ captions: true }),
-    analyze: (game, question, auto, run, language, title, covered) => new Promise(resolve => requests.push({ game, question, auto, run, title, covered, resolve })),
+    analyze: (game, question, auto, run, language, title, covered, shot) => new Promise(resolve => requests.push({ game, question, auto, run, title, shot, resolve })),
     cancel: async run => cancelled.push(run),
+    take_shot: async covered => { shots.push(covered); return { shot: shots.length }; },
     warm_up: async () => {},
     stop_worker: async () => {},
     start_talk: async () => { talked.push("start"); return {}; },
@@ -45,18 +46,19 @@ function setup(t, overrides = {}) {
   const guide = exports.guide;
   guide.start();
   t.after(() => guide.stop());
-  return { router, guide, requests, cancelled, events, noted, talked };
+  const tap = async () => { events.button(true); t.mock.timers.tick(100); events.button(false); t.mock.timers.tick(200); await nextTurn(); await nextTurn(); };
+  const hold = async () => { events.button(true); t.mock.timers.tick(350); await nextTurn(); await nextTurn(); };
+  const say = async () => { await hold(); t.mock.timers.tick(1000); events.button(false); await nextTurn(); await nextTurn(); };
+  return { router, guide, requests, shots, cancelled, events, noted, talked, tap, hold, say };
 }
 
 test("after a cancel the next one waits for the backend", async t => {
-  const { guide, requests, cancelled, events } = setup(t);
-  events.button();
-  await nextTurn();
+  const { guide, requests, cancelled, events, tap } = setup(t);
+  await tap();
   const first = requests[0];
   events.captured(false, {}, ["codex"], first.run);
   guide.dismiss();
-  t.mock.timers.tick(1000); events.button();
-  await nextTurn();
+  await tap();
   assert.deepEqual(cancelled, [first.run]);
   assert.equal(requests.length, 1);
   first.resolve({ cancelled: true });
@@ -65,7 +67,7 @@ test("after a cancel the next one waits for the backend", async t => {
   events.captured(false, {}, ["codex"], first.run);
   events.partial(first.run, "en", "stale", []);
   events.second(first.run, "codex", "en", "stale", true, "error");
-  assert.equal(guide.state.phase, "capturing");
+  assert.equal(guide.state.phase, "thinking");
   assert.equal(guide.state.hint, "");
   assert.equal(guide.state.problems.codex, undefined);
   requests[1].resolve({ hint: "fresh" });
@@ -272,19 +274,6 @@ test("nothing is saved when Steam's notes can't be found or read, and a refused 
   }
 });
 
-test("a follow-up button sends its name and is noted in words", async t => {
-  const { guide, requests, noted } = setup(t, { get_settings: async () => ({ captions: false, steam_notes: true }) });
-  await nextTurn();
-  const asked = guide.askFromMenu("/why");
-  t.mock.timers.tick(700);
-  await nextTurn();
-  assert.equal(requests[0].question, "/why");
-  requests[0].resolve({ hint: "since it hits hard", scene: "Elite" });
-  await asked;
-  assert.equal(noted[0][4], "为什么？");
-  assert.equal(guide.state.words, true); // an answer in words, also with the captions off
-});
-
 test("a Steam note lasts as long as its title, and the player may rename it", async t => {
   t.mock.timers.enable({ apis: ["Date"], now: 1e12 });
   const ours = { id: "skydeck", appid: 7, title: "Skydeck", content: "", time_modified: 1 };
@@ -317,66 +306,17 @@ test("a Steam note lasts as long as its title, and the player may rename it", as
   assert.equal(again.notes().length, 4);
 });
 
-test("one press asks or clears the marks, two quick ones ask why", async t => {
-  const { guide, requests, cancelled, events } = setup(t);
-  const press = async (...gaps) => {
-    for (const gap of gaps) { t.mock.timers.tick(gap); events.button(); }
-    await nextTurn();
-  };
-  await press(1000, 200); // nothing to ask about yet: the second belongs to the first
-  assert.equal(requests.length, 1);
-  assert.equal(cancelled.length, 0);
-  requests[0].resolve({ hint: "defend", marks: [{}] });
-  await nextTurn();
-  await press(1000); // clears the marks
-  assert.equal(guide.state.phase, "idle");
-  await press(1000); // may still become two
-  assert.equal(requests.length, 1);
-  t.mock.timers.tick(400);
-  await nextTurn();
-  assert.deepEqual([requests.length, requests[1]?.question], [2, ""]);
-  requests[1].resolve({ hint: "attack" });
-  await nextTurn();
-  await press(1000, 200);
-  t.mock.timers.tick(1000);
-  await nextTurn();
-  assert.deepEqual([requests.length, requests[2]?.question], [3, "/why"]);
-  requests[2].resolve({ hint: "it hits hard", marks: [{}] });
-  await nextTurn();
-  await press(1000);
-  await press(11 * 60_000); // too long ago to ask on, so there is no need to wait
-  assert.deepEqual([requests.length, requests[3].question], [4, ""]);
-});
-
 test("a press while automatic guidance asks unseen asks right away", async t => {
-  const { guide, requests, cancelled, events } = setup(t);
+  const { guide, requests, cancelled, events, tap } = setup(t);
   guide.setAuto(true);
   t.mock.timers.tick(3000);
   await nextTurn();
   events.captured(true, {}, [], requests[0].run);
-  events.button();
+  await tap();
   requests[0].resolve({ cancelled: true });
   await nextTurn();
   assert.deepEqual(cancelled, [requests[0].run]);
   assert.equal(requests[1].auto, false);
-});
-
-test("two presses give away a bit more until the answer is out, then ask why", async t => {
-  const { guide, requests, events } = setup(t, { get_settings: async () => ({ captions: false, depth: "nudge" }) });
-  await nextTurn();
-  const ids = [];
-  events.button();
-  for (const depth of ["nudge", "point", "answer"]) {
-    await nextTurn();
-    requests.at(-1).resolve({ hint: depth, depth });
-    await nextTurn();
-    assert.equal(guide.state.words, true); // a nudge is words, also with the captions off
-    t.mock.timers.tick(1000); events.button();
-    t.mock.timers.tick(200); events.button();
-    await nextTurn();
-    ids.push(requests.at(-1).question);
-  }
-  assert.deepEqual(ids, ["/more", "/more", "/why"]);
 });
 
 test("a game's own settings hold for that game alone", async t => {
@@ -452,195 +392,159 @@ test("automatic guidance pauses at the hourly limit and when the plan runs low",
   assert.equal(requests.length, 5);
 });
 
-test("one press speaks and the next asks; what was heard goes to the notes", async t => {
-  const { guide, requests, events, noted, talked } = setup(t, { get_settings: async () => ({ captions: true, steam_notes: true }) });
+test("a short press asks about the picture, and its recording is thrown away", async t => {
+  const { guide, requests, shots, talked, events } = setup(t);
+  events.button(true);
   await nextTurn();
-  events.talk();
-  await nextTurn();
-  assert.equal(guide.state.voice, "recording");
-  events.talk(); events.talk();
-  await nextTurn();
+  assert.deepEqual([shots.length, requests.length, guide.state.recording], [1, 0, false]); // the picture of that moment
   t.mock.timers.tick(200);
+  events.button(false);
+  await nextTurn(); await nextTurn();
+  assert.deepEqual([requests[0].question, requests[0].shot, guide.state.phase], ["", 1, "thinking"]);
+  t.mock.timers.tick(1000);
+  assert.deepEqual([...talked, guide.state.recording], ["start", "cancel", false]);
+});
+
+test("a long press speaks; what was heard goes to the notes", async t => {
+  const { guide, requests, shots, noted, talked, events, hold } = setup(t, { get_settings: async () => ({ captions: false, steam_notes: true }) });
   await nextTurn();
-  assert.deepEqual(talked, ["start", "stop"]);
-  assert.equal(requests[0].question, "/voice");
+  await hold();
+  assert.equal(guide.state.recording, true);
+  t.mock.timers.tick(5000);
+  events.button(false);
+  await nextTurn(); await nextTurn();
+  assert.deepEqual([...talked, guide.state.recording, shots.length], ["start", "stop", false, 1]);
+  assert.deepEqual([requests[0].question, requests[0].shot], ["/voice", 1]);
   requests[0].resolve({ hint: "left", heard: "which way" });
   await nextTurn();
-  assert.equal(guide.state.hint, "left");
+  assert.deepEqual([guide.state.hint, guide.state.words], ["left", true]); // an answer in words, also with the captions off
   assert.equal(noted[0][4], "which way");
 });
 
-test("talking ends by itself, and the other button or another game gives it up", async t => {
-  const { router, guide, requests, events, talked } = setup(t);
-  events.talk();
-  await nextTurn();
-  events.button();
-  assert.equal(guide.state.voice, undefined);
-  t.mock.timers.tick(25_000);
-  await nextTurn();
-  assert.deepEqual(talked, ["start", "cancel"]);
-  events.talk();
-  await nextTurn();
+test("speaking ends by itself, a press too short for words is ignored, another game gives it up", async t => {
+  const { router, guide, requests, events, talked, hold } = setup(t);
+  await hold();
+  t.mock.timers.tick(200);
+  events.button(false);
+  await nextTurn(); await nextTurn();
+  assert.deepEqual([...talked, requests.length, guide.state.notice, guide.state.phase], ["start", "cancel", 0, undefined, "idle"]);
+  await hold();
   router.MainRunningApp = { appid: 2, display_name: "Other" };
   t.mock.timers.tick(1000);
-  assert.deepEqual(talked, ["start", "cancel", "start", "cancel"]);
-  events.talk();
+  events.button(false);
   await nextTurn();
+  assert.deepEqual([...talked.slice(2), guide.state.recording, requests.length], ["start", "cancel", false, 0]);
+  await hold();
   t.mock.timers.tick(20_000);
+  await nextTurn(); await nextTurn();
+  events.button(false);
   await nextTurn();
-  t.mock.timers.tick(200);
-  await nextTurn();
-  assert.equal(talked.at(-1), "stop");
-  assert.equal(requests.length, 1);
+  assert.deepEqual([talked.at(-1), requests.length], ["stop", 1]);
 });
 
-test("a question that could not be heard says why and asks nothing", async t => {
-  const { guide, requests, events } = setup(t, { stop_talk: async () => ({ error: "没听清" }) });
-  events.talk();
-  await nextTurn();
-  events.talk();
-  await nextTurn();
-  assert.deepEqual([guide.state.phase, guide.state.voice, guide.state.notice], ["idle", undefined, "没听清"]);
+test("a question that could not be heard says why and keeps the others", async t => {
+  let answers = [{ error: "silence" }, { question: "/voice2" }];
+  const { guide, requests, tap, say } = setup(t, { stop_talk: async () => answers.shift() });
+  await say();
+  assert.deepEqual([guide.state.phase, guide.state.notice, requests.length], ["idle", "silence", 0]);
   t.mock.timers.tick(4000);
   assert.equal(guide.state.notice, undefined);
-  assert.equal(requests.length, 0);
+  await say(); await tap();
+  requests[0].resolve({ error: "mumbled", unheard: true }); // found out only when it was written down
+  await nextTurn(); await nextTurn();
+  assert.deepEqual([guide.state.notice, requests.length, requests[1]?.question], ["mumbled", 2, ""]);
 });
 
-test("the last answer stays while the player speaks and goes when the next question is asked", async t => {
-  const { guide, requests, events } = setup(t);
-  events.button();
+test("without Codex a long press says so, and a short one works", async t => {
+  const { guide, requests, events, tap, hold } = setup(t, { start_talk: async () => ({ error: "needs Codex" }) });
+  await tap();
+  assert.deepEqual([requests.length, guide.state.notice], [1, undefined]);
+  await hold();
+  assert.deepEqual([guide.state.notice, guide.state.recording], ["needs Codex", false]);
+  t.mock.timers.tick(1000);
+  events.button(false);
   await nextTurn();
+  assert.deepEqual([requests.length, guide.state.queued], [1, 0]);
+});
+
+test("marks are out of sight only while the picture is taken, and stay while the player speaks", async t => {
+  const { guide, requests, shots, events, tap } = setup(t, { look: async () => ({}) });
+  await tap();
   requests[0].resolve({ hint: "old", marks: [{ step: 1 }] });
   await nextTurn();
   const { run } = guide.state;
-  events.talk();
-  await nextTurn();
-  t.mock.timers.tick(10_000);
+  events.button(true);
+  assert.deepEqual([guide.state.snapping, shots.length], [true, 1]);
+  t.mock.timers.tick(350);
+  await nextTurn(); await nextTurn();
+  assert.deepEqual([guide.state.snapping, shots.length, guide.state.recording], [false, 2, true]);
   assert.deepEqual([guide.state.phase, guide.state.hint, guide.state.marks.length, guide.state.run], ["showing", "old", 1, run]); // the same run: the caption slides on
-  guide.onHintRead();
-  events.talk();
-  await nextTurn();
-  assert.deepEqual([guide.state.phase, guide.state.hint, guide.state.marks.length], ["capturing", "", 0]);
-  assert.equal(guide.state.passing.length, 0); // it had been read
-  t.mock.timers.tick(200);
-  await nextTurn();
-  assert.equal(requests.length, 2);
+  t.mock.timers.tick(3000);
+  events.button(false);
+  assert.deepEqual([guide.state.phase, guide.state.marks.length], ["thinking", 0]);
 });
 
-test("a caption still sliding goes on during the next question, and the new one takes a free lane", async t => {
-  const { guide, requests, events } = setup(t);
-  const lanes = () => [guide.state.lane, [...guide.state.passing].map(p => [p.text, p.lane])];
-  const say = async (n, hint) => {
-    events.talk();
-    await nextTurn();
-    events.talk();
-    await nextTurn();
-    t.mock.timers.tick(200);
-    await nextTurn();
-    requests[n].resolve({ hint, marks: [] });
-    await nextTurn();
-  };
-  guide.inkAreas = () => [[0, .14, 1, .19]];
-  await say(0, "one");
-  assert.deepEqual(requests[0].covered, [[0, .14, 1, .19]]); // the caption may be on the screenshot
-  assert.deepEqual(lanes(), [0, []]);
-  await say(1, "two");
-  assert.deepEqual(lanes(), [1, [["one", 0]]]);
-  await say(2, "three");
-  assert.deepEqual(lanes(), [2, [["one", 0], ["two", 1]]]);
-  const [{ run, lane }] = guide.state.passing;
-  guide.onPassed(run, lane);
-  guide.onHintRead();
-  assert.deepEqual([guide.state.phase, ...lanes()], ["idle", 0, [["two", 1]]]);
-  await say(3, "four");
-  assert.deepEqual(lanes(), [0, [["two", 1]]]);
-});
-
-test("no press takes a caption away, and with nothing but captions on the screen it asks", async t => {
-  const { guide, router, requests, events } = setup(t);
-  const passing = () => [...guide.state.passing].map(p => p.text);
-  const press = async () => { t.mock.timers.tick(1000); events.button(); await nextTurn(); };
-  await press();
-  requests[0].resolve({ hint: "one", marks: [{ step: 1 }] });
-  await nextTurn();
-  await press(); // the marks go
-  assert.deepEqual([guide.state.phase, guide.state.marks.length, ...passing()], ["idle", 0, "one"]);
-  await press(); // asks, once it is clear that no second press follows
-  t.mock.timers.tick(400);
-  await nextTurn();
-  assert.equal(requests.length, 2);
-  events.captured(false, {}, [], requests[1].run);
-  events.partial(requests[1].run, "", "two", []);
-  guide.dismiss();
-  assert.deepEqual([guide.state.phase, ...passing()], ["idle", "one", "two"]);
-  requests[1].resolve({ cancelled: true });
-  await nextTurn();
-  await press();
-  t.mock.timers.tick(400);
-  await nextTurn();
+test("captions slide on whatever the player does, and new ones take a free lane", async t => {
+  const { guide, router, requests, events, tap } = setup(t, { look: async () => ({}) });
+  const passing = () => [...guide.state.passing].map(p => [p.text, p.lane]);
+  const answer = async (n, reply) => { requests[n].resolve({ marks: [], ...reply }); await nextTurn(); await nextTurn(); };
+  await tap(); await answer(0, { hint: "one" });
+  assert.deepEqual([guide.state.lane, ...passing()], [0]);
+  await tap(); await answer(1, { hint: "two", marks: [{ step: 1 }] });
+  assert.deepEqual([guide.state.lane, ...passing()], [1, ["one", 0]]);
+  await tap();
   events.captured(false, {}, [], requests[2].run);
   events.partial(requests[2].run, "", "three", []);
-  requests[2].resolve({ error: "failed" });
-  await nextTurn();
-  assert.deepEqual([guide.state.phase, guide.state.hint, ...passing()], ["error", "failed", "one", "two", "three"]);
-  t.mock.timers.tick(6000);
-  await press();
-  t.mock.timers.tick(400);
-  await nextTurn();
-  requests[3].resolve({ hint: "four", marks: [] });
-  await nextTurn();
-  assert.equal(guide.state.phase, "showing");
-  await press(); // only words: no need to close anything first
-  t.mock.timers.tick(400);
-  await nextTurn();
-  assert.equal(requests.length, 5);
-  assert.deepEqual(passing(), ["one", "two", "three", "four"]);
+  await answer(2, { error: "failed" });
+  assert.deepEqual([guide.state.phase, guide.state.hint, ...passing()], ["error", "failed", ["one", 0], ["two", 1], ["three", 2]]);
+  const [{ run, lane }] = guide.state.passing;
+  guide.onPassed(run, lane);
+  await tap(); await answer(3, { hint: "four" });
+  assert.deepEqual([guide.state.lane, ...passing()], [0, ["two", 1], ["three", 2]]);
   router.MainRunningApp = { appid: 2, display_name: "Other" };
   t.mock.timers.tick(1000);
   assert.deepEqual(passing(), []); // not about this game
 });
 
-test("questions during an analysis wait in line and end nothing", async t => {
-  const { guide, requests, cancelled, events, talked } = setup(t, { get_settings: async () => ({ captions: true, both: true }), look: async () => ({}) });
-  const press = async (button = "button") => { t.mock.timers.tick(1000); events[button](); await nextTurn(); };
-  const answer = async (n, hint) => { requests[n].resolve({ hint, marks: [{}] }); await nextTurn(); t.mock.timers.tick(200); await nextTurn(); };
-  await press();
+test("questions wait in line with their own pictures, cancel nothing, and three are the most", async t => {
+  const { guide, requests, shots, cancelled, events, tap, say } = setup(t, { get_settings: async () => ({ captions: true, both: true }) }); // here every look finds another picture
+  const answer = async (n, hint) => { requests[n].resolve({ hint, marks: [{}] }); await nextTurn(); await nextTurn(); };
+  await tap();
   events.captured(false, {}, ["codex"], requests[0].run);
-  await press();
   events.partial(requests[0].run, "", "one", []);
-  await press("talk");
-  assert.deepEqual([guide.state.phase, guide.state.hint, guide.state.voice, guide.state.queued], ["thinking", "one", "recording", 1]);
-  await press("talk");
-  await press(); await press();
-  assert.deepEqual([guide.state.queued, requests.length, cancelled.length], [3, 1, 0]); // and no more than that
+  await say();
+  assert.deepEqual([guide.state.phase, guide.state.hint, guide.state.queued], ["thinking", "one", 1]);
+  await tap();
+  assert.equal(guide.state.notice, undefined);
+  await tap();
+  assert.match(guide.state.notice, /最多同时处理 3 个/);
+  await pass(t, 5); // the picture has changed since, which is no reason to give up
+  assert.deepEqual([guide.state.queued, shots.length, requests.length, cancelled.length], [2, 3, 1, 0]);
   await answer(0, "one");
-  assert.equal(requests.length, 1); // the other AI is not done yet
+  assert.deepEqual([requests.length, guide.state.marks.length], [1, 0]); // the other AI is not done yet; marks would be in the wrong place
   events.second(requests[0].run, "codex", "", "also", true, "");
-  await nextTurn(); t.mock.timers.tick(200); await nextTurn();
-  assert.deepEqual([requests.length, requests[1].question, guide.state.queued], [2, "", 2]);
+  await nextTurn(); await nextTurn();
+  assert.deepEqual([requests[1].question, requests[1].shot, guide.state.queued], ["/voice", 2, 1]);
   assert.deepEqual([...guide.state.passing].map(p => p.text), ["one", "also"]);
-  await press("talk"); // speaking holds the line up
   await answer(1, "two");
-  assert.equal(requests.length, 2);
-  await press(); // given up
-  t.mock.timers.tick(200); await nextTurn();
-  assert.deepEqual([requests.length, requests[2].question, talked.at(-1)], [3, "/voice", "cancel"]);
-  requests[2].resolve({ error: "failed" });
+  assert.deepEqual([requests[2].question, requests[2].shot, guide.state.queued], ["", 3, 0]);
+  await tap();
+  await answer(2, "three");
+  requests[3].resolve({ error: "failed" });
   await nextTurn();
-  assert.deepEqual([guide.state.phase, guide.state.queued], ["error", 0]); // the rest would fail as well
-  t.mock.timers.tick(10_000); await nextTurn();
-  assert.equal(requests.length, 3);
+  assert.deepEqual([guide.state.phase, cancelled.length], ["error", 0]);
 });
 
-test("another game empties the line", async t => {
-  const { guide, router, requests, events } = setup(t);
-  events.button();
-  await nextTurn();
-  t.mock.timers.tick(1000); events.button();
-  assert.equal(guide.state.queued, 1);
+test("an error and another game empty the line", async t => {
+  const { guide, router, requests, tap } = setup(t);
+  await tap(); await tap(); await tap();
+  requests[0].resolve({ error: "failed" }); // the rest would most likely fail as well
+  await nextTurn(); await nextTurn();
+  assert.deepEqual([guide.state.queued, requests.length], [0, 1]);
+  await tap(); await tap();
   router.MainRunningApp = { appid: 2, display_name: "Other" };
   t.mock.timers.tick(1000);
-  requests[0].resolve({ cancelled: true });
-  await nextTurn(); t.mock.timers.tick(200); await nextTurn();
-  assert.deepEqual([guide.state.queued, requests.length], [0, 1]);
+  requests[1].resolve({ cancelled: true });
+  await nextTurn(); await nextTurn();
+  assert.deepEqual([guide.state.queued, requests.length], [0, 2]);
 });

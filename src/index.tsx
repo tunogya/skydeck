@@ -4,7 +4,7 @@ import { FC, useEffect, useRef, useState } from "react";
 import { FaMapSigns } from "react-icons/fa";
 import { version } from "../package.json";
 import { copyText } from "./clipboard";
-import { Coach, CoachId, FOLLOW_UPS, followUps, getCoaches, getNotes, guide, NAMES, State, useGuide } from "./guide";
+import { Coach, CoachId, getCoaches, getNotes, guide, NAMES, State, useGuide } from "./guide";
 import { canDrawOverGames, Overlay } from "./Overlay";
 
 const MODELS = [
@@ -117,17 +117,15 @@ const GamePanel: FC<{ state: State }> = ({ state }) => {
   return <>
     <PanelSection title={game || "没有运行中的游戏"}>
       {!canDrawOverGames && <PanelSectionRow>当前 Steam 版本里没找到图层接口，提示可能无法显示在游戏上。</PanelSectionRow>}
-      <PanelSectionRow>
+      {/* the button does both better; these are for a Deck where it can't */}
+      {settings.hotkey === "none" && <PanelSectionRow>
         <ButtonItem layout="below" onClick={() => guide.askFromMenu()}>下一步该做什么？</ButtonItem>
-      </PanelSectionRow>
-      <PanelSectionRow>
+      </PanelSectionRow>}
+      {(settings.hotkey === "none" || !canHear) && <PanelSectionRow>
         <TextField label="问一个问题" value={question} onChange={(e) => setQuestion(e.target.value)} />
         <ButtonItem layout="below" disabled={!question.trim()} onClick={() => guide.askFromMenu(question)}>提问</ButtonItem>
-      </PanelSectionRow>
+      </PanelSectionRow>}
       {lastHint && <PanelSectionRow>{lastHint}{seconds ? `（${seconds} 秒）` : ""}</PanelSectionRow>}
-      {lastHint && followUps(state).map((id) => <PanelSectionRow key={id}>
-        <ButtonItem layout="below" onClick={() => guide.askFromMenu(id)}>{FOLLOW_UPS[id]}</ButtonItem>
-      </PanelSectionRow>)}
       {lastVoices.map((v) => <PanelSectionRow key={v.coach}>{NAMES[v.coach]}：{v.hint}</PanelSectionRow>)}
       <PanelSectionRow>
         <ToggleField label="自动指导" description={auto && state.paused ? pauseText(state.paused) : "画面变化并停稳后自动分析，会持续消耗用量"}
@@ -151,7 +149,7 @@ const GamePanel: FC<{ state: State }> = ({ state }) => {
           onChange={(o) => guide.save("effort", o.data)} />
       </PanelSectionRow>
       <PanelSectionRow>
-        <DropdownItem label="提示深度" description="想自己思考，就选后两种。看完连按两下快捷键，再多说一点，直到给出答案" rgOptions={DEPTHS} selectedOption={settings.depth}
+        <DropdownItem label="提示深度" description="想自己思考，就选后两种。看完还想知道更多，长按快捷键说“再多说一点”" rgOptions={DEPTHS} selectedOption={settings.depth}
           onChange={(o) => guide.save("depth", o.data)} />
       </PanelSectionRow>
       <PanelSectionRow>
@@ -163,7 +161,7 @@ const GamePanel: FC<{ state: State }> = ({ state }) => {
           description={settings.marks ? "关闭后只画圈注。没有东西可圈，或者你打字提问时，仍会用文字回答" : "圈注已关闭，弹幕需要保持打开"} />
       </PanelSectionRow>
       <PanelSectionRow>
-        <ToggleField label="固定弹幕" description="弹幕停在画面上方不滑动，按一下快捷键关闭，最多停两分钟"
+        <ToggleField label="固定弹幕" description="弹幕停在画面上方不滑动，直到下一次提问，最多停两分钟"
           checked={settings.pinned} onChange={(on) => guide.save("pinned", on)} />
       </PanelSectionRow>
       {others.length > 0 && settings.captions && <PanelSectionRow>
@@ -201,13 +199,9 @@ const GamePanel: FC<{ state: State }> = ({ state }) => {
           onChange={(o) => guide.save("language", o.data)} />
       </PanelSectionRow>
       <PanelSectionRow>
-        <DropdownItem label="快捷键" description="按一下提问，再按一下清掉圈注；正在分析时按一下，就排队接着问。连按两下追问“为什么？”或再多说一点" rgOptions={HOTKEYS.filter((b) => b.data === "none" || b.data !== settings.talk_key)} selectedOption={settings.hotkey}
+        <DropdownItem label="快捷键" rgOptions={HOTKEYS} selectedOption={settings.hotkey}
+          description={`短按：看当前画面给建议。${canHear ? `长按：说出问题，松开发送，最长 20 秒。录音由 Codex 来听，会发给 OpenAI，消耗 Codex 用量${settings.coach === "codex" ? "" : "；主教练是 Claude 时，要先写成文字，多等几秒"}` : "长按说话需要先安装并登录 Codex"}`}
           onChange={(o) => guide.save("hotkey", o.data)} />
-      </PanelSectionRow>
-      <PanelSectionRow>
-        <DropdownItem label="语音提问" rgOptions={HOTKEYS.filter((b) => b.data === "none" || b.data !== settings.hotkey)} selectedOption={settings.talk_key}
-          description={canHear ? `按一下开始说，说完再按一下提问，最长 20 秒。录音发给 OpenAI，由 Codex 来听，消耗 Codex 用量${settings.coach === "codex" ? "" : "。主教练是 Claude 时，Codex 先写成文字，会多等几秒"}` : "需要先安装并登录 Codex"}
-          onChange={(o) => guide.save("talk_key", o.data)} />
       </PanelSectionRow>
       <PanelSectionRow>
         <DropdownItem label="Agent 的位置" rgOptions={PLACES} selectedOption={settings.crab}

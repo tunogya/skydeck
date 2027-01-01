@@ -14,13 +14,13 @@ Skydeck is a [Decky Loader](https://decky.xyz) plugin. It is not built for one p
 
 ## What it does
 
-- **Advice from the screen**: press R5 and the coach looks at the current picture. The advice slides across once, like a livestream comment. Circles, boxes and step numbers stay until you press R5 again, for two minutes at most; no press takes the sliding words away. Marks without a number go away when the picture changes.
+- **A short press looks**: press R5 and the coach looks at the picture of that moment. The advice slides across once, like a livestream comment. Circles, boxes and step numbers stay until the next question, for two minutes at most. Marks without a number go away when the picture changes. No press takes the sliding words away.
 - **Two AIs to choose from**: finds Claude Code and Codex if they are installed and signed in on this Deck. Pick one as your coach.
 - **Several AIs commenting together**: once switched on, every question you ask by hand goes to every AI that is ready. Only the coach draws marks; the others each send a comment on a line of their own, with their icon in front.
-- **Typed questions**: ask something specific from the quick access menu, and the coach answers with the picture in view.
-- **Spoken questions**: choose a button in the settings, press it to speak and press it again to ask, 20 seconds at most. While it records, a sound wave moving with your voice takes the place of the icon; the last comment and marks stay meanwhile. Once you ask, the marks go, a comment still sliding by carries on, and the new one takes another row. Codex does the listening, so it has to be installed and signed in; no speech model runs on the Deck. Off by default.
-- **No spoilers**: if you want to work things out yourself, set the hint depth to a light nudge or to pointing only. Press R5 twice quickly to hear a bit more, up to the full answer.
-- **One-press follow-ups**: after a hint, press R5 twice quickly to ask “why?”. The quick access menu also has “Is there another way?” (还有别的办法吗？). Only the coach answers.
+- **Typed questions**: where speaking is not possible (no Codex, or the button is off), the quick access menu has a box to type in.
+- **A long press talks**: hold R5, say your question and let go to send it, 20 seconds at most. The answer is about what you asked; the picture is only there to help. While it records, a sound wave moving with your voice takes the place of the icon. To ask on, just say “why?” or “is there another way?”: the coach remembers its last hint. Codex does the listening, so it has to be installed and signed in; no speech model runs on the Deck.
+- **No spoilers**: if you want to work things out yourself, set the hint depth to a light nudge or to pointing only. To hear more, hold the button and say “a bit more” or “just tell me the answer”.
+- **One after another**: press or speak again before the answer is there, and nothing is cancelled. Up to 3 questions are in hand at a time, answered one by one; +1 or +2 by the icon is how many still wait.
 - **Automatic guidance**: looks again when the picture has changed and settled, which suits turn-based games. Off by default. Skydeck turns it off when it detects that you switched games or quit.
 - **The language of the game**: comments, labels and notes are in the language on the game's screen. A picture without text keeps the language used so far in this game, or else that of Steam. A typed question is answered in the language you ask in. You can also fix one language in the settings.
 - **Replies kept in Steam notes**: comments slide by and are gone. To look back, open the game's Steam notes: everything from one run or chapter is in one note, and the coach gives it a title, such as the character and build; a new run or chapter starts a new note. What is asked and said in the same fight or place reads on in one section; a new scene starts a new one. The newest scene is on top, and up to 20 are kept in each note. You can rename the notes. Your own notes are left alone.
@@ -63,9 +63,9 @@ That address always points to the newest version. You can also download `skydeck
 
 | Input | What happens |
 | --- | --- |
-| Press R5 | Look at the current picture |
-| Press R5 again | Clear the marks; the next press asks anew. While an analysis is running, the question waits in line (up to 3, shown as +1 by the icon) and is sent with a fresh picture once the answer is there; spoken and typed questions do the same. With only comments on the screen it asks at once, and they slide on |
-| Press R5 twice quickly | Ask “why?” about the last hint, or first hear a bit more of it if something was held back, if it is less than 10 minutes old |
+| Press R5 briefly | Send the current picture to the coach: what should I do now? |
+| Hold R5 | Record what you say, and send it on release together with the picture from when you pressed. Less than 0.8 seconds counts as a slip and is not sent |
+| Press R5 several times | Each press is a new question, answered in turn; with 3 in hand you are told to wait |
 | Skydeck in the quick access menu | Ask a question, switch automatic guidance, reread the last advice, change settings |
 
 The game receives R5 too. If that clashes, choose another button in the settings.
@@ -81,14 +81,13 @@ The menu is in Chinese, so each setting is listed with its name there.
 | Hint depth (提示深度) | Full answer (直接给答案) | A light nudge (轻微提示) says what to think about, pointing only (只圈出关键) shows where to look; neither says what to do. The other AIs keep to it too |
 | Marks (圈注) | On | Without marks, the comment says everything in words |
 | Comments (弹幕) | On | Without comments you only get marks, except when there is nothing to mark or you typed a question. Marks or comments: one always stays on |
-| Pinned comments (固定弹幕) | Off | Comments stand still near the top until you press R5, ask again, or two minutes have passed. In automatic guidance they also close when the picture changes |
+| Pinned comments (固定弹幕) | Off | Comments stand still near the top until you ask again, or two minutes have passed. In automatic guidance they also close when the picture changes |
 | Replies in Steam notes (回复写进 Steam 笔记) | On | One note for each run or chapter, titled by the coach, synced by Steam Cloud. Switching it off keeps the note that is there |
 | Answer language (回答语言) | That of the game (跟随游戏) | Once chosen, comments, labels and notes always use it; names on the screen stay as written |
 | Several AIs commenting together (多个 AI 一起发弹幕) | Off | Uses the allowance of each. Shown only when at least two AIs are ready and comments are on |
 | Model (模型) | Opus 5.6 for Claude | Codex starts with its own default model |
 | My goal in this game (我在这个游戏里的目标) | Empty | Kept for each game; shown while a game is running |
-| Button (快捷键) | R5 | Or L4, L5, R4, or off (关闭) |
-| Spoken questions (语音提问) | Off (关闭) | A back button other than the one above, which gives up a recording. With Codex as the coach it hears the recording itself and alone answers; with Claude as the coach, Codex first writes the question down, which takes a few seconds more |
+| Button (快捷键) | R5 | A short press looks, a long one talks. Or L4, L5, R4, or off (关闭). With Codex as the coach it hears the recording itself and alone answers; with Claude as the coach, Codex first writes the question down, which takes a few seconds more. With the button off or without Codex, the menu offers a box to type in |
 | Agent's place (Agent 的位置) | Top centre | Where the icon sits: also the middle left and the four corners |
 | Always show the agent (一直显示 Agent) | On | When off, the icon appears only while working |
 | Thinking effort (思考强度) | Fast (快速) | For sums or planning choose careful (仔细) or deep (深入): more accurate, but slower and uses more |
@@ -99,7 +98,7 @@ The menu is in Chinese, so each setting is listed with its name there.
 
 - Each look sends **one screenshot** to the current coach: Claude (Anthropic) or Codex (OpenAI). Any chat or names on the screen go with it.
 - The text sent along is the name of the game, your question, this game's goal and the AI's memory of it, the previous hint, the title of the Steam note in use, and the languages of Steam and of this game.
-- The **recording** of a spoken question goes to OpenAI, where Codex listens to it, and uses your Codex allowance. It is kept in memory only, never in a file. Nothing is recorded until you press the button, but sound from the game and people nearby may be on it. What was heard is written to the Steam notes like a typed question.
+- The **recording** of a spoken question goes to OpenAI, where Codex listens to it, and uses your Codex allowance. It is kept in memory only, never in a file. So that the first word is not lost, recording starts as soon as the button goes down; after a short press it is thrown away at once and not sent. Sound from the game and people nearby may be on it. What was heard is written to the Steam notes.
 - With several AIs commenting together, questions you ask by hand go to all that are ready, and each uses its own allowance. Automatic guidance asks the coach alone.
 - What these companies do with what they receive depends on their terms and the settings of your account.
 - The AIs can only look and answer. They cannot run commands or read or write files.
