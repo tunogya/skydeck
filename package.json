@@ -1,6 +1,6 @@
 {
   "name": "skydeck",
-  "version": "0.8.1",
+  "version": "0.9.0",
   "description": "Claude, Codex or Antigravity looks at your game and draws hints on top of it",
   "type": "module",
   "scripts": {

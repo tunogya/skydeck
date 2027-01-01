@@ -19,8 +19,9 @@ Skydeck is a [Decky Loader](https://decky.xyz) plugin. It is not built for one p
 - **Several AIs commenting together**: once switched on, every question you ask by hand goes to every AI that is ready. Only the coach draws marks; the others each send a comment on a line of their own, with their icon in front.
 - **Typed questions**: ask something specific from the quick access menu, and the coach answers with the picture in view.
 - **Automatic guidance**: looks again when the picture has changed and settled, which suits turn-based games. Off by default. Skydeck turns it off when it detects that you switched games or quit.
-- **The language of the game**: comments, labels and notes are in the language on the game's screen. A picture without text keeps the language used so far in this game, or else that of Steam. A typed question is answered in the language you ask in.
-- **Game notes**: the coach writes down things like your deck, gear and quest for next time. You can read and clear them.
+- **The language of the game**: comments, labels and notes are in the language on the game's screen. A picture without text keeps the language used so far in this game, or else that of Steam. A typed question is answered in the language you ask in. You can also fix one language in the settings.
+- **Replies kept in Steam notes**: comments slide by and are gone. To look back, open the game's Steam notes: there is one note called Skydeck. What is asked and said in the same fight or place reads on in one section; a new scene starts a new one. The newest scene is on top, and up to 20 are kept. Your own notes are left alone.
+- **Game memory**: the coach writes down things like your deck, gear and quest for next time. Clear it in the settings when you start a new run or it got something wrong.
 - **Fitting colours**: words and marks pick colours that stand out from the picture behind them.
 - **Status icon**: the coach's icon sits translucent at the edge of the screen, at the top centre by default. Claude is a crab: walking means thinking, red means something went wrong. Codex and Antigravity have their own logos, which brighten and fade while thinking. If something goes wrong, the reason is written by the icon.
 - **Running low**: when 25% or less of the coach's allowance is left, small text beside the icon says how much.
@@ -62,7 +63,7 @@ That address always points to the newest version. You can also download `skydeck
 | --- | --- |
 | Hold R5 | Look at the current picture |
 | Tap R5 | Cancel the current analysis and clear the advice and marks. Hold again to ask right away. |
-| Skydeck in the quick access menu | Ask a question, switch automatic guidance, reread the last advice, read the notes, change settings |
+| Skydeck in the quick access menu | Ask a question, switch automatic guidance, reread the last advice, change settings |
 
 The game receives R5 too. If that clashes, choose another button in the settings.
 
@@ -76,6 +77,8 @@ The menu is in Chinese, so each setting is listed with its name there.
 | Marks (圈注) | On | Without marks, the comment says everything in words |
 | Comments (弹幕) | On | Without comments you only get marks, except when there is nothing to mark or you typed a question. Marks or comments: one always stays on |
 | Pinned comments (固定弹幕) | Off | Comments stand still near the top until you tap R5, ask again, or two minutes have passed. In automatic guidance they also close when the picture changes |
+| Replies in Steam notes (回复写进 Steam 笔记) | On | One note for each game, synced by Steam Cloud. Switching it off keeps the note that is there |
+| Answer language (回答语言) | That of the game (跟随游戏) | Once chosen, comments, labels and notes always use it; names on the screen stay as written |
 | Several AIs commenting together (多个 AI 一起发弹幕) | Off | Uses the allowance of each. Shown only when at least two AIs are ready and comments are on |
 | Model (模型) | Opus 5.6 for Claude | Codex and Antigravity start with their own default model |
 | My goal in this game (我在这个游戏里的目标) | Empty | Kept for each game; shown while a game is running |
@@ -92,7 +95,8 @@ The menu is in Chinese, so each setting is listed with its name there.
 - With several AIs commenting together, questions you ask by hand go to all that are ready, and each uses its own allowance. Automatic guidance asks the coach alone.
 - What these companies do with what they receive depends on their terms and the settings of your account. For example, whether Google uses what Antigravity is sent to improve its products depends on the telemetry setting in Antigravity.
 - The AIs can only look and answer. They cannot run commands or read or write files.
-- Local screenshots are deleted after use. The Antigravity CLI keeps a copy of its own; Skydeck puts it in a separate temporary folder and deletes it at the next question or when the program ends, so it does not enter your Antigravity history. Notes and settings are kept on the Deck. They are sent only with a look, and only those of the current game.
+- Local screenshots are deleted after use. The Antigravity CLI keeps a copy of its own; Skydeck puts it in a separate temporary folder and deletes it at the next question or when the program ends, so it does not enter your Antigravity history. The AI's game memory and the settings are kept on the Deck. They are sent only with a look, and only those of the current game.
+- The AIs' replies and the questions you type are written to the game's Steam notes, which Steam syncs to your Steam Cloud. You can switch this off in the settings.
 - Automatic guidance compares pictures on the Deck and asks only after a change, but it still keeps using your allowance.
 
 ## Known limits
