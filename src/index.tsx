@@ -43,6 +43,14 @@ const LANGUAGES = [
   { data: "es", label: "Español" }, { data: "fr", label: "Français" }, { data: "pt-BR", label: "Português (Brasil)" },
   { data: "ru", label: "Русский" }, { data: "vi", label: "Tiếng Việt" },
 ];
+const AUTO_LIMITS = [{ data: 0, label: "不限" }, ...[10, 20, 30, 60].map((n) => ({ data: n, label: `${n} 次` }))];
+const pauseText = ({ why, until }: NonNullable<State["paused"]>) => {
+  const time = until && new Date(until);
+  const when = time && (time.toDateString() === new Date().toDateString()
+    ? time.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })
+    : time.toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }));
+  return `已暂停：${why === "plan" ? "主教练的用量剩得不多，留给你手动提问" : "这一小时的自动提问次数用完了"}${when ? `，${when} 恢复` : ""}`;
+};
 const HOTKEYS = [...["L4", "L5", "R4", "R5"].map((b) => ({ data: b, label: b })), { data: "none", label: "关闭" }];
 
 const UPDATE_URL = "https://github.com/tunogya/skydeck/releases/latest/download/skydeck.zip";
@@ -121,7 +129,7 @@ const GamePanel: FC<{ state: State }> = ({ state }) => {
       </PanelSectionRow>)}
       {lastVoices.map((v) => <PanelSectionRow key={v.coach}>{NAMES[v.coach]}：{v.hint}</PanelSectionRow>)}
       <PanelSectionRow>
-        <ToggleField label="自动指导" description="画面变化并停稳后自动分析，会持续消耗用量"
+        <ToggleField label="自动指导" description={auto && state.paused ? pauseText(state.paused) : "画面变化并停稳后自动分析，会持续消耗用量"}
           checked={auto} disabled={!game} onChange={guide.setAuto} />
       </PanelSectionRow>
     </PanelSection>
@@ -206,6 +214,10 @@ const GamePanel: FC<{ state: State }> = ({ state }) => {
       <PanelSectionRow>
         <SliderField label="自动指导间隔" description="两次自动分析之间至少隔这么久" value={settings.interval} min={10} max={120} step={10} showValue valueSuffix=" 秒"
           onChange={(v) => guide.save("interval", v)} />
+      </PanelSectionRow>
+      <PanelSectionRow>
+        <DropdownItem label="每小时自动提问上限" description="到了上限就暂停，手动提问不受影响" rgOptions={AUTO_LIMITS} selectedOption={settings.auto_limit}
+          onChange={(o) => guide.save("auto_limit", o.data)} />
       </PanelSectionRow>
       <PanelSectionRow>
         <ButtonItem layout="below" onClick={guide.demo}>测试图层</ButtonItem>

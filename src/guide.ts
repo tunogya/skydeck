@@ -38,6 +38,7 @@ export interface Settings {
   steam_notes: boolean; // write the replies down in the game's Steam notes
   language: string; // to answer in; empty: that of the game
   interval: number;
+  auto_limit: number; // automatic questions in an hour; 0: any number
   goals: Record<string, string>;
   games?: Record<string, Partial<Settings>>; // by name, those with their own values for some of the above
 }
@@ -54,7 +55,7 @@ export interface Second { coach: CoachId; lang: string; hint: string; done: bool
 /** What is left of a limit of someone's plan: percent, and when it starts anew, in seconds since 1970. */
 export type Left = [percent: number, resets: number | null];
 type Screen = "same" | "moving" | "replaced";
-interface Look { changed?: boolean; settled?: boolean; error?: string }
+interface Look { changed?: boolean; settled?: boolean; skip?: boolean; error?: string }
 /** x1, y1, x2, y2 as fractions of the screen */
 export type Area = [number, number, number, number];
 export interface State {
@@ -77,6 +78,7 @@ export interface State {
   seconds?: number;
   colors: Colors;
   auto: boolean;
+  paused?: { why: "limit" | "plan"; until?: number }; // automatic guidance asks nothing for now
   looking: boolean; // a screenshot is being taken while our drawing may stay up
   settings?: Settings; // as they are for this game
 }
@@ -115,6 +117,10 @@ const TWICE_MS = 400; // between two presses
 const ASK_ON_MS = 10 * 60_000; // later, two presses are more likely meant for the game
 const LOOK_MS = 2000; // pause between two looks at the screen
 const MOVING_MS = 8000; // when the picture never settles, ask anyway after this long
+const CALM_LOOKS = 5; // after this many looks at the same picture, look less often
+const CALM_MS = 5000;
+const HOUR_MS = 3600_000;
+const PLAN_STOP = 10; // percent left of the plan at which the rest is kept for the player's own questions
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export class Guide {
@@ -138,6 +144,9 @@ export class Guide {
   private autoAnswer = false; // the answer on screen came from auto mode
   private changedSince = 0;
   private failedLooks = 0;
+  private calmLooks = 0; // in a row with nothing new
+  private nextLook = 0;
+  private autoAsked: number[] = []; // when, in the last hour; all games together
   private screen: Screen = "same"; // compared with the screenshot being analysed
   /** Where our own drawing is, so that it does not count as a change. Set by the overlay. */
   inkAreas: () => Area[] = () => [];
@@ -463,8 +472,8 @@ export class Guide {
   setAuto = (auto: boolean) => {
     if (auto && (this.syncGame() || !this.state.game.name)) return;
     clearTimeout(this.autoTimer);
-    this.set({ auto });
-    this.changedSince = this.failedLooks = 0;
+    this.set({ auto, paused: undefined });
+    this.changedSince = this.failedLooks = this.calmLooks = this.nextLook = 0;
     if (auto) {
       warmUp(this.state.game.name).catch(console.error);
       this.autoTimer = setTimeout(this.autoTick, 3000);
@@ -479,12 +488,33 @@ export class Guide {
     const timer = this.autoTimer;
     try {
       // An answer the player asked for stays until it is closed or times out.
-      if (!this.asking && (this.state.phase === "idle" || this.autoAnswer)) await this.askIfChanged();
+      if (!this.asking && (this.state.phase === "idle" || this.autoAnswer) && this.worthLooking()) await this.askIfChanged();
     } catch (e) {
       console.error("[Skydeck]", e);
     }
     if (this.state.auto && timer === this.autoTimer) this.autoTimer = setTimeout(this.autoTick, LOOK_MS);
   };
+
+  /** A screenshot costs some work, so take none while its result would change nothing. */
+  private worthLooking() {
+    const now = Date.now();
+    const paused = this.checkPause(now);
+    if (this.state.phase !== "idle") return true; // old marks must go as soon as the picture changes
+    const due = this.lastAsked + (this.state.settings?.interval ?? 30) * 1000;
+    return !paused && now >= due - MOVING_MS && now >= this.nextLook;
+  }
+
+  private checkPause(now: number) {
+    const { settings, left, paused: before } = this.state;
+    const limit = settings?.auto_limit ?? 0;
+    this.autoAsked = this.autoAsked.filter((at) => now - at < HOUR_MS);
+    const low = (left[settings?.coach ?? "claude"] ?? []).filter(([percent, resets]) => percent <= PLAN_STOP && (!resets || resets * 1000 > now));
+    const paused: State["paused"] = low.length
+      ? { why: "plan", until: low.every(([, resets]) => resets) ? Math.max(...low.map(([, resets]) => resets! * 1000)) : undefined }
+      : limit && this.autoAsked.length >= limit ? { why: "limit", until: this.autoAsked[this.autoAsked.length - limit] + HOUR_MS } : undefined;
+    if (paused?.why !== before?.why || paused?.until !== before?.until) this.set({ paused });
+    return !!paused;
+  }
 
   private async askIfChanged() {
     const run = this.run;
@@ -496,6 +526,8 @@ export class Guide {
       return this.show("error", now.error, [], undefined, 6);
     }
     this.failedLooks = 0;
+    this.calmLooks = now.changed && !now.skip ? 0 : this.calmLooks + 1;
+    this.nextLook = this.calmLooks < CALM_LOOKS ? 0 : Date.now() + CALM_MS;
     if (!now.changed) {
       this.changedSince = 0;
       return;
@@ -510,6 +542,8 @@ export class Guide {
     if (this.state.phase === "showing" && !this.state.hintRead) return; // the sentence is still passing by
     if (Date.now() - this.lastAsked < (this.state.settings?.interval ?? 30) * 1000) return;
     this.changedSince = 0;
+    if (now.skip || this.checkPause(Date.now())) return;
+    this.autoAsked.push(Date.now());
     await this.ask("", true);
   }
 }
