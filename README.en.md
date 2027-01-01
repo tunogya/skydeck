@@ -14,7 +14,7 @@ Skydeck is a [Decky Loader](https://decky.xyz) plugin. It is not built for one p
 
 ## What it does
 
-- **Advice from the screen**: press R5 and the coach looks at the current picture. The advice slides across once, like a livestream comment. Circles, boxes and step numbers stay until you press R5 again, for two minutes at most. Marks without a number go away when the picture changes.
+- **Advice from the screen**: press R5 and the coach looks at the current picture. The advice slides across once, like a livestream comment. Circles, boxes and step numbers stay until you press R5 again, for two minutes at most; no press takes the sliding words away. Marks without a number go away when the picture changes.
 - **Two AIs to choose from**: finds Claude Code and Codex if they are installed and signed in on this Deck. Pick one as your coach.
 - **Several AIs commenting together**: once switched on, every question you ask by hand goes to every AI that is ready. Only the coach draws marks; the others each send a comment on a line of their own, with their icon in front.
 - **Typed questions**: ask something specific from the quick access menu, and the coach answers with the picture in view.
@@ -64,7 +64,7 @@ That address always points to the newest version. You can also download `skydeck
 | Input | What happens |
 | --- | --- |
 | Press R5 | Look at the current picture |
-| Press R5 again | Cancel the current analysis, or clear the advice and marks. The next press asks anew |
+| Press R5 again | Cancel the current analysis, or clear the marks; the next press asks anew. With only comments on the screen it asks at once, and they slide on |
 | Press R5 twice quickly | Ask “why?” about the last hint, or first hear a bit more of it if something was held back, if it is less than 10 minutes old |
 | Skydeck in the quick access menu | Ask a question, switch automatic guidance, reread the last advice, change settings |
 
