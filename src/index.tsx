@@ -12,7 +12,7 @@ const MODELS = [
   { data: "claude-sonnet-5-6", label: "Sonnet 5.6（均衡）" },
   { data: "claude-haiku-5-5", label: "Haiku 5.5（最省）" },
 ];
-const SIGN_IN = { claude: "claude auth login", codex: "codex login", antigravity: "agy" };
+const SIGN_IN = { claude: "claude auth login", codex: "codex login" };
 const coachStatus = ({ id, name, state, problem }: Coach) =>
   state === "ready" ? `${name}：可以使用`
     : state === "missing" ? `${name}：未安装`

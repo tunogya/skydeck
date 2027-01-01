@@ -1,7 +1,7 @@
 {
   "name": "skydeck",
-  "version": "0.10.0",
-  "description": "Claude, Codex or Antigravity looks at your game and draws hints on top of it",
+  "version": "0.10.1",
+  "description": "Claude or Codex looks at your game and draws hints on top of it",
   "type": "module",
   "scripts": {
     "build": "rollup -c",
