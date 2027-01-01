@@ -76,6 +76,7 @@ The menu is in Chinese, so each setting is listed with its name there.
 
 | Setting | Default | Notes |
 | --- | --- | --- |
+| Own settings for this game (这个游戏单独设置) | Off | Shown while a game is running. When on, the coach, models, thinking effort, hint depth, marks, comments, pinned comments and several AIs are kept for this game alone; off returns to the common ones |
 | Coach (主教练) | Claude | Or Codex or Antigravity; only those that are ready are listed |
 | Hint depth (提示深度) | Full answer (直接给答案) | A light nudge (轻微提示) says what to think about, pointing only (只圈出关键) shows where to look; neither says what to do. The other AIs keep to it too |
 | Marks (圈注) | On | Without marks, the comment says everything in words |

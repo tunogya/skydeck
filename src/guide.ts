@@ -39,6 +39,7 @@ export interface Settings {
   language: string; // to answer in; empty: that of the game
   interval: number;
   goals: Record<string, string>;
+  games?: Record<string, Partial<Settings>>; // by name, those with their own values for some of the above
 }
 interface Answer {
   lang?: string; hint?: string; title?: string; scene?: string; depth?: Depth; marks?: Mark[]; seconds?: number;
@@ -77,11 +78,11 @@ export interface State {
   colors: Colors;
   auto: boolean;
   looking: boolean; // a screenshot is being taken while our drawing may stay up
-  settings?: Settings;
+  settings?: Settings; // as they are for this game
 }
 
 const getSettings = callable<[], Settings>("get_settings");
-const setSetting = callable<[key: string, value: unknown], Settings>("set_setting");
+const setSetting = callable<[key: string, value: unknown, game: string], Settings>("set_setting");
 const analyze = callable<[game: string, question: string, auto: boolean, run: number, steamLang: string, noteTitle: string], Answer>("analyze");
 const look = callable<[covered: Area[]], Look>("look");
 const cancel = callable<[run: number], void>("cancel");
@@ -127,6 +128,7 @@ export class Guide {
   private asking: "auto" | "manual" | false = false;
   private pending?: { run: number; answer: Promise<Answer> }; // a dismissed request may still be releasing the backend
   private lastAsked = 0;
+  private stored?: Settings; // for all games
   private lastPress = 0;
   private pressTimer?: ReturnType<typeof setTimeout>;
   private canAskOn = false;
@@ -149,7 +151,7 @@ export class Guide {
     addEventListener("second", this.onSecond);
     addEventListener("left", this.onLeft);
     addEventListener("button", this.onButton);
-    getSettings().then((settings) => this.set({ settings })).catch(console.error);
+    getSettings().then(this.apply).catch(console.error);
   }
 
   stop() {
@@ -184,6 +186,7 @@ export class Guide {
     this.lastAsked = 0;
     this.autoAnswer = false;
     this.set({ game, lastHint: "", seconds: undefined, lastVoices: [], problems: {} });
+    if (this.stored) this.apply(this.stored);
     return true;
   };
 
@@ -288,12 +291,19 @@ export class Guide {
     else this.ask();
   };
 
-  async save<K extends keyof Settings>(key: K, value: Settings[K]) {
-    const settings = await setSetting(key, value);
-    this.set({ settings });
+  private apply = (stored: Settings) => {
+    this.stored = stored;
+    this.set({ settings: { ...stored, ...stored.games?.[this.state.game.name] } });
+  };
+
+  /** "own": whether this game has its own settings. They start as what is in force. */
+  async save<K extends keyof Settings>(key: K | "own", value: Settings[K] | boolean) {
+    const before = this.state.settings;
+    this.apply(await setSetting(key, value, this.state.game.name));
+    const settings = this.state.settings!;
     // What was just switched off also leaves the screen.
-    if (key === "marks" && !settings.marks) this.set({ marks: [] });
-    if (key === "captions" && !settings.captions) this.set({ words: false, hintRead: true, voices: [] });
+    if (before?.marks && !settings.marks) this.set({ marks: [] });
+    if (before?.captions && !settings.captions) this.set({ words: false, hintRead: true, voices: [] });
     this.rest();
   }
 

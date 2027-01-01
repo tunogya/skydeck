@@ -380,3 +380,23 @@ test("two presses give away a bit more until the answer is out, then ask why", a
   }
   assert.deepEqual(ids, ["/more", "/more", "/why"]);
 });
+
+test("a game's own settings hold for that game alone", async t => {
+  const stored = { coach: "claude", captions: true, marks: true, games: { Game: { coach: "codex", marks: false } } };
+  const saved = [];
+  const { guide, router } = setup(t, {
+    get_settings: async () => stored,
+    set_setting: async (...args) => { saved.push(args); return { ...stored, games: {} }; },
+  });
+  await nextTurn();
+  assert.deepEqual([guide.state.settings.coach, guide.state.settings.marks], ["codex", false]);
+  router.MainRunningApp = { appid: 2, display_name: "Other" };
+  t.mock.timers.tick(1000);
+  assert.deepEqual([guide.state.settings.coach, guide.state.settings.marks], ["claude", true]);
+  router.MainRunningApp = { appid: 1, display_name: "Game" };
+  t.mock.timers.tick(1000);
+  assert.equal(guide.state.settings.coach, "codex");
+  await guide.save("own", false);
+  assert.deepEqual(saved, [["own", false, "Game"]]);
+  assert.equal(guide.state.settings.coach, "claude");
+});

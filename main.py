@@ -50,7 +50,9 @@ DEFAULTS = {
     "steam_notes": True,  # write the replies down in the game's Steam notes
     "language": "",  # to answer in; empty: that of the game
     "goals": {},
+    "games": {},  # by game: its own values for PER_GAME, for those games that the player gave their own
 }
+PER_GAME = ("coach", "both", "model", "codex_model", "antigravity_model", "effort", "depth", "marks", "captions", "pinned")
 
 # Shared word for word, so that two AIs looking at the same picture come to the same language.
 LANGUAGE_RULE = """- lang: the language you write in, as a BCP 47 code such as en, ja, ko, ru, pt-BR, zh-Hans or zh-Hant. Decide it first, then write every other text in it. Take the first of these that applies:
@@ -1171,21 +1173,41 @@ class Plugin:
     async def get_settings(self):
         return self.settings
 
-    async def set_setting(self, key, value):
-        if key not in DEFAULTS or (key == "model" and value not in MODELS) or (key == "effort" and value not in EFFORTS) or (key == "depth" and value not in DEPTHS) or (
+    def _for(self, game):
+        """The settings as they are for this game."""
+        own = self.settings["games"].get(game)
+        return {**self.settings, **{k: v for k, v in own.items() if k in PER_GAME}} if own else self.settings
+
+    async def set_setting(self, key, value, game=""):
+        """Changes the game's own value if it has its own settings. The key "own" gives it some, or takes them away."""
+        if key == "own":
+            if not game or not isinstance(value, bool):
+                return self.settings
+            games = {g: own for g, own in self.settings["games"].items() if g != game}
+            if value:  # they start out as what is in force
+                games[game] = {k: self._for(game)[k] for k in PER_GAME}
+            return await self._save({**self.settings, "games": games}, True)
+        if key not in DEFAULTS or key == "games" or (key == "model" and value not in MODELS) or (key == "effort" and value not in EFFORTS) or (key == "depth" and value not in DEPTHS) or (
                 key == "coach" and value not in COACHES) or (key in ("codex_model", "antigravity_model") and not isinstance(value, str)):
             return self.settings
         if key == "language" and value != clean_lang(value):
             return self.settings
         if key in ("marks", "captions", "pinned", "steam_notes") and not isinstance(value, bool):
             return self.settings
-        if value is False and key in ("marks", "captions") and not self.settings["captions" if key == "marks" else "marks"]:
+        if value is False and key in ("marks", "captions") and not self._for(game)["captions" if key == "marks" else "marks"]:
             return self.settings  # one of them stays
-        self.settings = {**self.settings, key: value}
+        changed = {key: value}
+        games = self.settings["games"]
+        if key in PER_GAME and game in games:
+            changed = {"games": {**games, game: {**games[game], key: value}}}
+        return await self._save({**self.settings, **changed}, key in ("coach", "both", "captions"))
+
+    async def _save(self, settings, stop):
+        self.settings = settings
         os.makedirs(decky.DECKY_PLUGIN_SETTINGS_DIR, exist_ok=True)
         with open(self._path, "w") as f:
             json.dump(self.settings, f, ensure_ascii=False, indent=2)
-        if key in ("coach", "both", "captions"):
+        if stop:
             await self.stop_worker()  # don't keep one in memory that is not needed
         return self.settings
 
@@ -1258,11 +1280,12 @@ class Plugin:
 
     async def _get_worker(self, game, seat="main"):
         async with self.worker_locks[seat]:
-            coach = self.settings["coach"] if seat == "main" else seat
-            model = self.settings["model" if coach == "claude" else f"{coach}_model"]
-            role = ("second" if seat != "main" else "words" if not self.settings["marks"]
-                    else "marks" if not self.settings["captions"] else "main")
-            key = (coach, model, self.settings["effort"], game, role)
+            settings = self._for(game)
+            coach = settings["coach"] if seat == "main" else seat
+            model = settings["model" if coach == "claude" else f"{coach}_model"]
+            role = ("second" if seat != "main" else "words" if not settings["marks"]
+                    else "marks" if not settings["captions"] else "main")
+            key = (coach, model, settings["effort"], game, role)
             w = self.workers[seat]
             if w and w.alive() and w.key == key and (not w.used or await w.forget()):
                 return w
@@ -1278,7 +1301,7 @@ class Plugin:
             try:
                 await self._get_worker(game)
             except GuideError as e:
-                self.coaches_until.pop(self.settings["coach"], None)
+                self.coaches_until.pop(self._for(game)["coach"], None)
                 return {"error": str(e)}
         return {}
 
@@ -1344,7 +1367,7 @@ class Plugin:
             text.append(f"The title so far: {self.note_title}")
         if limit := LIMITS.get(self.depth if seat == "main" else {"point": "nudge"}.get(self.depth, self.depth)):  # only the coach can point
             text.append(limit + LIMIT_RULE)
-            if self.depth == "point" and seat == "main" and not self.settings["marks"]:
+            if self.depth == "point" and seat == "main" and not self._for(game)["marks"]:
                 text.append("Marks are switched off, so name the things to look at in hint instead.")
         elif question == "/more":
             text.append("This time give the full answer, as usual.")
@@ -1356,7 +1379,7 @@ class Plugin:
 
     def _depth(self, game, question):
         if question not in FOLLOW_UPS or not self.last_hint or self.last_hint[0] != game:
-            return self.settings["depth"]
+            return self._for(game)["depth"]
         # "why" and "another way" give away no more than the hint they are about
         return DEPTHS[min(DEPTHS.index(self.last_depth) + (question == "/more"), len(DEPTHS) - 1)]
 
@@ -1364,7 +1387,8 @@ class Plugin:
         if self.busy:
             return {"busy": True}
         self.busy, self.cancelled, self.run_id = True, False, run_id
-        coach_id = self.settings["coach"]
+        settings = self._for(game)
+        coach_id = settings["coach"]
         self.note_title = note_title
         self.depth = self._depth(game, question)
         started = time.monotonic()
@@ -1380,7 +1404,7 @@ class Plugin:
             self.asked_thumb = self.prev_thumb = grey(thumb)
             self.prev_covered = []
             states = {c["id"]: c["state"] for c in self.coaches or []}
-            others = [c for c in COACHES if c != self.settings["coach"] and self.settings["both"] and self.settings["captions"] and not auto and question not in FOLLOW_UPS  # those are about the coach's own words
+            others = [c for c in COACHES if c != coach_id and settings["both"] and settings["captions"] and not auto and question not in FOLLOW_UPS  # those are about the coach's own words
                       and states.get(c, "ready") == "ready" and find_program(PROGRAMS[c])]
             await decky.emit("captured", auto, pick_colors(thumb, self.settings["crab"]), others, run_id)
             if self.cancelled:
@@ -1390,7 +1414,7 @@ class Plugin:
                 voice.task = asyncio.create_task(self._ask_second(
                     coach, voice, before.get(coach), run_id, game, question, jpeg, width, height, steam_lang))
             epoch, shown, first = self.notes_epoch, None, None
-            with_marks = self.settings["marks"] and self.depth != "nudge"
+            with_marks = settings["marks"] and self.depth != "nudge"
 
             def no_order(marks):
                 if self.depth == "point":  # an order to do things in would be the answer
@@ -1413,7 +1437,7 @@ class Plugin:
                     return None
                 seen = (max(width, height),) * 2 if getattr(self.asking, "square", False) else (width, height)
                 return await self.asking.ask(jpeg, self._question(game, question, *seen, steam_lang), on_text)
-            name = COACHES[self.settings["coach"]]
+            name = COACHES[coach_id]
             self.answer_task = asyncio.create_task(ask())
             try:
                 text = await asyncio.wait_for(self.answer_task, ASK_TIMEOUT)
