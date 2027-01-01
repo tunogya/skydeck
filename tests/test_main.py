@@ -9,6 +9,8 @@ sys.modules["decky"] = types.SimpleNamespace(
     DECKY_PLUGIN_SETTINGS_DIR=TMP + "/settings", logger=logging.getLogger("t"), emit=emit)
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import main
+# Starting the plugin clears this folder, and a Skydeck that is running on this Deck may be using the real one.
+main.scratch_dir = lambda name: os.makedirs(f"{TMP}/{name}", exist_ok=True) or f"{TMP}/{name}"
 
 FAKE_CLAUDE = r"""
 import json, sys
