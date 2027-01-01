@@ -5,7 +5,7 @@
   "api_version": 1,
   "publish": {
     "tags": ["ai", "overlay", "guide"],
-    "description": "Claude looks at your game and draws hints and circles on top of it.",
+    "description": "Claude or Codex looks at your game and draws hints and circles on top of it.",
     "image": ""
   }
 }

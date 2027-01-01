@@ -2,21 +2,22 @@
 
 [简体中文](README.md) | **English**
 
-Let Claude look at your Steam Deck game and draw what to do next right on top of it.
+Let Claude or Codex look at your Steam Deck game and draw what to do next right on top of it.
 
-Skydeck is a [Decky Loader](https://decky.xyz) plugin. It is not built for one particular game. If it is on the screen, Claude can look at it: turn-based fights, puzzles, finding the way, or a menu that makes no sense.
+Skydeck is a [Decky Loader](https://decky.xyz) plugin. It is not built for one particular game. If it is on the screen, the coach can look at it: turn-based fights, puzzles, finding the way, or a menu that makes no sense.
 
 ![Concept picture: a fight in Slay the Spire 2. Claude numbers two cards in playing order, and Claude, Codex and Grok each send a comment](docs/concept.jpg)
 
-> **This is a concept picture, not a real capture.** The plugin supports only Claude today; the boxes, numbers and crab look like the existing feature. Comments from Codex and Grok are just an idea and do not exist yet. All text in the picture is made up. Claude's line says: play the power first, then defend, to block the 4 damage.
+> **This is a concept picture, not a real capture.** The plugin has one coach at a time, Claude or Codex; the boxes, numbers and crab look like the existing feature. Several AIs commenting at once, and Grok, are just an idea and do not exist yet. All text in the picture is made up. Claude's line says: play the power first, then defend, to block the 4 damage.
 
 ## What it does
 
-- **Advice from the screen**: hold R5 and Claude looks at the current picture. The advice slides across once, like a livestream comment. Circles, boxes and step numbers stay until you tap R5, for two minutes at most. Marks without a number go away when the picture changes.
-- **Typed questions**: ask something specific from the quick access menu, and Claude answers with the picture in view.
+- **Choose your coach**: finds the Claude Code and Codex that are installed and signed in on this Deck. Switch in the settings; Claude is the default.
+- **Advice from the screen**: hold R5 and the coach looks at the current picture. The advice slides across once, like a livestream comment. Circles, boxes and step numbers stay until you tap R5, for two minutes at most. Marks without a number go away when the picture changes.
+- **Typed questions**: ask something specific from the quick access menu, and the coach answers with the picture in view.
 - **Automatic guidance**: looks again when the picture has changed and settled, which suits turn-based games. Off by default.
-- **Game notes**: Claude writes down things like your deck, gear and quest for next time. You can read and clear them.
-- **The crab**: sits translucent at the top of the screen. Walking means thinking, red means something went wrong.
+- **Game notes**: the coach writes down things like your deck, gear and quest for next time. You can read and clear them.
+- **The crab**: sits translucent at the top of the screen. Walking means thinking, red means something went wrong. With Codex as the coach, the Codex logo takes its place.
 - **Fitting colours**: words and marks pick colours that stand out from the picture behind them. Nothing to adjust.
 
 The plugin only looks at the picture. It does not touch the game's process or play for you.
@@ -25,7 +26,7 @@ The plugin only looks at the picture. It does not touch the game's process or pl
 
 - A Steam Deck in Gaming Mode
 - [Decky Loader](https://github.com/SteamDeckHomebrew/decky-loader) 4.x
-- [Claude Code](https://code.claude.com/docs), installed at `~/.local/bin/claude` and signed in. Every look uses that account's allowance
+- At least one of these, installed and signed in: [Claude Code](https://code.claude.com/docs), or the [Codex CLI](https://learn.chatgpt.com/docs/codex/cli) (developed against 0.180.0; a version that is too old asks you to update). Every look uses the allowance of the account you chose
 
 The interface and the advice are in Simplified Chinese only for now.
 
@@ -50,17 +51,18 @@ That address always points to the newest version. You can also download `skydeck
 
 The game receives R5 too. If that clashes, switch to L4, L5 or R4 in the settings.
 
-You can also change the model, thinking effort, automatic interval and the crab's place. For sums or planning, raise the effort to “仔细” (careful): more accurate, but slower.
+You can also change the coach, model, thinking effort, automatic interval and the crab's place. For sums or planning, raise the effort to “仔细” (careful): more accurate, but slower.
 
 ## Privacy and usage
 
-- Each look sends **one screenshot**, your question, and this game's goal and notes to Claude. Any chat or names on the screen go with it.
+- Each look sends **one screenshot**, your question, and this game's goal and notes to the current coach: Claude (Anthropic) or Codex (OpenAI). Any chat or names on the screen go with it.
+- The coach can only look and answer. It cannot run commands or read or write files.
 - Local screenshots are deleted after use. Notes and settings are kept on the Deck. Only this game's notes and goal are sent, and only with a look.
 - Automatic guidance compares pictures on the Deck and asks only after a change, but it still keeps using your allowance.
 
 ## Known limits
 
-- Claude can misread or miscalculate. Check important choices yourself.
+- The AI can misread or miscalculate. Check important choices yourself.
 - An answer takes several seconds, too slow for fast action.
 - While the crab is always shown, the overlay stays on, which may cost a little battery or frame rate. You can turn that off.
 - Please don't use it in competitive online games.
@@ -69,13 +71,14 @@ You can also change the model, thinking effort, automatic interval and the crab'
 
 ```bash
 npm ci --legacy-peer-deps
-npm test          # unit tests; LIVE=1 npm test really calls Claude
+npm test          # unit tests; LIVE=1 really calls Claude, LIVE=codex calls Codex
 ./package.sh      # build and pack into out/
 ```
 
-- `main.py`: screenshots, buttons, calling Claude
+- `main.py`: screenshots, buttons, finding and calling Claude and Codex
 - `src/guide.ts`: the asking flow and state
 - `src/Overlay.tsx`: what is drawn on the game
+- `src/font.ts`: the font of the hints
 - `src/index.tsx`: the quick access menu
 
 Issues and pull requests are welcome. Please keep improvements general: no modes for a single game.
@@ -94,4 +97,4 @@ To release, run `npm version minor --no-git-tag-version` (or `patch`, `major`) i
 
 The code is under the [BSD-3-Clause](LICENSE) license.
 
-Skydeck is a personal project, not affiliated with Anthropic, Valve or any game company. Claude and the crab belong to Anthropic. The concept picture is based on a scene from Slay the Spire 2, which belongs to Mega Crit.
+Skydeck is a personal project, not affiliated with Anthropic, OpenAI, Valve or any game company. Claude and the crab belong to Anthropic; Codex and its logo belong to OpenAI. The logo's vector file comes from [Lobe Icons](https://github.com/lobehub/lobe-icons) (MIT). Hints are set in [Smiley Sans](https://github.com/atelier-anchor/smiley-sans) by atelierAnchor, under the SIL Open Font License 1.1. The concept picture is based on a scene from Slay the Spire 2, which belongs to Mega Crit.
