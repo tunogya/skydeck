@@ -14,6 +14,8 @@ Skydeck is a [Decky Loader](https://decky.xyz) plugin. It is not built for one p
 
 - **Choose your coach**: finds the Claude Code, Codex and Antigravity CLI that are installed and signed in on this Deck. Switch in the settings; Claude is the default.
 - **Advice from the screen**: hold R5 and the coach looks at the current picture. The advice slides across once, like a livestream comment. Circles, boxes and step numbers stay until you tap R5, for two minutes at most. Marks without a number go away when the picture changes.
+- **Marks and comments switch separately**: both are on to begin with, and one of them always stays on. Without marks the comment says everything in words. Without comments you only get marks, except when there is nothing to mark or you typed a question.
+- **Pinned comments**: instead of sliding by, comments stand still near the top until you tap R5, ask again, or two minutes have passed. Off by default.
 - **Several AIs commenting together**: once switched on in the settings, every question you ask by hand goes to every AI that is ready. Only the coach draws marks; the others each send a comment on a line of their own below, with their own icon. Off by default, because it uses the allowance of each.
 - **The language of the game**: comments, labels and notes are in the language on the game's screen, with nothing to set. A picture without text keeps the language used so far in this game, or else that of Steam. A typed question is answered in the language you ask in.
 - **Typed questions**: ask something specific from the quick access menu, and the coach answers with the picture in view.

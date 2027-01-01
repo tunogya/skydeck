@@ -256,6 +256,44 @@ class Unit(unittest.TestCase):
                 await p._unload()
         asyncio.run(go())
 
+    def test_switches(self):
+        """Without marks the words stand alone, without captions nobody else is asked, and one of the two is always on."""
+        words, marks = main.PROMPTS["words"], main.PROMPTS["marks"]
+        for gone in ("x1", "bounding box", "step:", "label:", "the marks do the work", "return no marks"):
+            self.assertIn(gone, main.PROMPTS["main"]); self.assertNotIn(gone, words)
+        self.assertIn("clear on their own", words); self.assertIn("captions off", marks); self.assertIn("x1", marks)
+        self.assertEqual(main.SCHEMAS["words"]["required"], ["lang", "hint", "notes"])
+        self.assertEqual(main.parse_answer('{"hint":"x","marks":[{"type":"box","x1":1,"y1":1,"x2":9,"y2":9}]}', 10, 10, with_marks=False)["marks"], [])
+
+        async def fake_capture():
+            return b"jpeg", 100, 100, bytes(3 * main.THUMB_W * main.THUMB_H)
+
+        async def go():
+            p = main.Plugin(); await p._main()
+            p.settings, p.notes = {**main.DEFAULTS, "both": True}, {}
+            p.coaches, p.coaches_at = [{"id": c, "name": c, "state": "ready"} for c in main.COACHES], main.time.monotonic()
+            real, main.capture = main.capture, fake_capture
+            main.decky.DECKY_USER_HOME, old_home = fake_home(claude=FAKE_CLAUDE, codex=FAKE_CODEX), main.decky.DECKY_USER_HOME
+            try:
+                roles = []
+                for key, value in (("marks", False), ("captions", False), ("marks", True), ("captions", False), ("marks", False), ("pinned", 1)):
+                    await p.set_setting(key, value)
+                    self.assertTrue(p.settings["marks"] or p.settings["captions"])
+                    await p._get_worker("G"); roles.append(p.worker.key[-1])
+                self.assertEqual(roles, ["words", "words", "main", "marks", "marks", "marks"])
+                self.assertIs(p.settings["pinned"], False)
+                self.assertIn("hint", await p.analyze("G", "", False, 61))
+                self.assertFalse([e for e in events if e[:2] == ("second", 61)])
+                with open(p._path, "w") as f:
+                    json.dump({"marks": False, "captions": False}, f)
+                other = main.Plugin(); await other._main(); await other._unload()
+                self.assertEqual((other.settings["marks"], other.settings["captions"]), (False, True))
+                os.remove(p._path); await p.clear_notes("G")
+            finally:
+                main.capture, main.decky.DECKY_USER_HOME = real, old_home
+                await p._unload()
+        asyncio.run(go())
+
     def test_codex(self):
         """Against a fake Codex: finding it, streaming, a fresh thread each time, cancelling, its errors."""
         home = fake_home(codex=FAKE_CODEX)
@@ -511,6 +549,40 @@ class Live(unittest.TestCase):
                 pid = p.worker.proc.pid
                 await p._unload()
             self.assertFalse(os.path.exists(f"/proc/{pid}"))
+        asyncio.run(go())
+
+    def test_live_switches(self):
+        """Words alone, then marks alone. Two questions; read the printed answers."""
+        font = subprocess.check_output(["fc-match", "-f", "%{file}", "Noto Sans CJK SC"], text=True)
+        things = [("生命 15/70   能量 2", 60, 60), ("哥布林 12/40", 300, 180), ("准备攻击 18", 300, 220), ("哥布林 6/40", 800, 180), ("准备攻击 9", 800, 220),
+                  ("打击 (1)", 200, 560), ("造成 6 点伤害", 200, 600), ("防御 (1)", 560, 560), ("获得 5 点格挡", 560, 600), ("结束回合", 1050, 680)]
+
+        async def fake_capture():
+            draw = [f"drawbox=x={x}:y=270:w=150:h=180:color=green:t=fill" for x in (300, 800)]
+            for i, (text, x, y) in enumerate(things):
+                with open(f"{TMP}/{i}.txt", "w") as f:
+                    f.write(text)
+                draw.append(f"drawtext=fontfile={font}:textfile={TMP}/{i}.txt:fontsize=28:fontcolor=white:x={x}:y={y}")
+            jpeg = await main.run("/usr/bin/ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=c=0x305030:s=1280x800," + ",".join(draw),
+                                  "-frames:v", "1", "-f", "mjpeg", "-")
+            return (jpeg, *main.jpeg_size(jpeg), bytes(3 * main.THUMB_W * main.THUMB_H))
+
+        async def go():
+            answers = []
+            real, main.capture = main.capture, fake_capture
+            try:
+                for off in ("marks", "captions"):
+                    p = main.Plugin(); await p._main()
+                    p._save_notes = lambda game, text: None
+                    p.notes, p.settings = {}, {**main.DEFAULTS, "coach": os.environ["LIVE"] if os.environ["LIVE"] in main.COACHES else "claude", off: False}
+                    try:
+                        answers.append(await p.analyze("Test"))
+                    finally:
+                        await p._unload()
+                    print("without", off, answers[-1])
+            finally:
+                main.capture = real
+            self.assertTrue(answers[0]["hint"]); self.assertEqual(answers[0]["marks"], []); self.assertTrue(answers[1]["marks"])
         asyncio.run(go())
 
     def test_live_language(self):
