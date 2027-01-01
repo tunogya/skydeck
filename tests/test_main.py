@@ -137,6 +137,21 @@ class Unit(unittest.TestCase):
         for m in marks((0, -1, "2", True, None, 1.5)):
             self.assertNotIn("step", m)
 
+    def test_gemini_marks(self):
+        answer = '{"hint": "h", "marks": [{"type": "box", "label": "", "box_2d": [250, 100, 500, 300], "step": 1}, {"type": "box", "box_2d": [1, 2]}, {"type": "box", "box_2d": 3}]}'
+        want = {"type": "box", "label": "", "x1": .1, "y1": .25, "x2": .3, "y2": .5, "step": 1}
+        self.assertEqual(main.parse_answer(answer, 1280, 800)["marks"], [want])
+        self.assertEqual(main.parse_partial(answer[:110], 1280, 800)[2], [want])
+
+        def told(model):
+            w = main.AntigravityWorker(model); w._make_folder()
+            try:
+                with open(w.folder + "/gemini/config/agents/skydeck.md") as f:
+                    return "box_2d" in f.read()
+            finally:
+                main.shutil.rmtree(w.folder)
+        self.assertEqual([told(m) for m in ("", "gemini-helium", "claude-sonnet")], [True, True, False])
+
     def test_partial(self):
         full = '{"hint":"先打\\"痛击\\"\\n再防御","marks":[{"type":"box","label":"a","x1":0,"y1":0,"x2":50,"y2":50,"step":1},{"type":"box","label":"b","x1":50,"y1":0,"x2":100,"y2":50,"step":2}],"notes":"牌组"}'
         seen = [main.parse_partial(full[:i], 100, 100) for i in range(len(full) + 1)]
@@ -511,6 +526,56 @@ class Live(unittest.TestCase):
                 pid = p.worker.proc.pid
                 await p._unload()
             self.assertFalse(os.path.exists(f"/proc/{pid}"))
+        asyncio.run(go())
+
+    def test_live_marks(self):
+        """Marks sit on the right things in two full screens: a real game and a drawn shop. Four questions, sixteen things.
+        PIXELS=1 asks Gemini models for pixels, as before, to compare."""
+        here = os.path.dirname(os.path.abspath(__file__))
+        scenes = [  # the boxes of the first are read off the picture by eye, in pixels at 1280 x 800
+            (here + "/../docs/concept.jpg", {"紫色的怪物": (877, 428, 1040, 526), "结束第 1 回合按钮": (1075, 607, 1210, 661),
+                                             "左下角写着 3/3 的红色能量": (68, 593, 150, 676), "右上角的齿轮": (1221, 48, 1264, 86)}),
+            (here + "/../docs/concept.jpg", {"手牌里最大的那张打击": (307, 472, 520, 760), "右上角的卷轴地图": (1123, 45, 1158, 87),
+                                             "左下角的抽牌堆": (12, 698, 70, 749), "右下角的弃牌堆": (1210, 698, 1268, 750)}),
+            (here + "/shop.jpg", {"匕首那一格": (638, 362, 730, 460), "离开商店按钮": (1090, 720, 1230, 768),
+                                  "红药水那一格": (538, 150, 630, 248), "整条体力条": (30, 198, 290, 228)}),
+            (here + "/shop.jpg", {"护符那一格": (1038, 468, 1130, 566), "购买按钮": (840, 700, 960, 748),
+                                  "药水标签": (694, 84, 800, 122), "铁剑那一格": (338, 150, 430, 248)}),
+        ]
+
+        def overlap(a, b):
+            both = max(0, min(a[2], b[2]) - max(a[0], b[0])) * max(0, min(a[3], b[3]) - max(a[1], b[1]))
+            return both / sum([(r[2] - r[0]) * (r[3] - r[1]) for r in (a, b)], -both)
+
+        async def go():
+            p = main.Plugin(); await p._main()
+            p.notes, p.settings = {}, {**main.DEFAULTS, "coach": os.environ["LIVE"] if os.environ["LIVE"] in main.COACHES else "claude"}
+            p._save_notes = lambda game, text: None
+            p.settings["antigravity_model"] = os.environ.get("MODEL", "")
+            real, usual, found = main.capture, main.GEMINI_PROMPT, []
+            if os.environ.get("PIXELS"):
+                main.GEMINI_PROMPT = main.SYSTEM_PROMPT
+            try:
+                for file, things in scenes:
+                    async def fake_capture():
+                        jpeg = await main.run("/usr/bin/ffmpeg", "-v", "error", "-i", file, "-vf", "scale=1280:800", "-q:v", "3",
+                                              "-frames:v", "1", "-f", "mjpeg", "-")
+                        return (jpeg, *main.jpeg_size(jpeg), bytes(3 * main.THUMB_W * main.THUMB_H))
+                    main.capture = fake_capture
+                    r = await p.analyze("Test", "请依次圈出并用 step 编号：" + "；".join(f"{i}. {name}" for i, name in enumerate(things, 1)))
+                    print(r.get("seconds"), r.get("error", ""), r.get("hint"))
+                    marks = {m.get("step"): (m["x1"] * 1280, m["y1"] * 800, m["x2"] * 1280, m["y2"] * 800) for m in r.get("marks", [])}
+                    for i, (name, want) in enumerate(things.items(), 1):
+                        got = marks.get(i, (0, 0, 0, 0))
+                        found.append(overlap(got, want))
+                        off = [round((got[k] + got[k + 2] - want[k] - want[k + 2]) / 2) for k in (0, 1)]
+                        print(f"  overlap {found[-1]:.2f}, centre off by {off}", name, "want", want, "got", [round(v) for v in got])
+            finally:
+                main.capture, main.GEMINI_PROMPT = real, usual
+                await p._unload()
+            print(f"mean overlap {sum(found) / len(found):.2f}, worst {min(found):.2f}")
+            self.assertGreater(min(found), .4)
+            self.assertGreater(sum(found) / len(found), .7)
         asyncio.run(go())
 
     def test_live_language(self):
