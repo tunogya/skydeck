@@ -48,15 +48,12 @@ function setup(t, overrides = {}) {
   return { router, guide, requests, cancelled, events, noted, talked };
 }
 
-test("a press leaves an analysis alone; after a cancel the next one waits for the backend", async t => {
+test("after a cancel the next one waits for the backend", async t => {
   const { guide, requests, cancelled, events } = setup(t);
   events.button();
   await nextTurn();
   const first = requests[0];
   events.captured(false, {}, ["codex"], first.run);
-  t.mock.timers.tick(1000); events.button();
-  await nextTurn();
-  assert.deepEqual([guide.state.phase, requests.length, cancelled.length], ["thinking", 1, 0]);
   guide.dismiss();
   t.mock.timers.tick(1000); events.button();
   await nextTurn();
@@ -338,10 +335,6 @@ test("one press asks or clears the marks, two quick ones ask why", async t => {
   t.mock.timers.tick(400);
   await nextTurn();
   assert.deepEqual([requests.length, requests[1]?.question], [2, ""]);
-  await press(1000, 200); // nothing ends the analysis
-  t.mock.timers.tick(1000);
-  await nextTurn();
-  assert.deepEqual([requests.length, cancelled.length], [2, 0]);
   requests[1].resolve({ hint: "attack" });
   await nextTurn();
   await press(1000, 200);
@@ -464,7 +457,7 @@ test("one press speaks and the next asks; what was heard goes to the notes", asy
   await nextTurn();
   events.talk();
   await nextTurn();
-  assert.equal(guide.state.phase, "listening");
+  assert.equal(guide.state.voice, "recording");
   events.talk(); events.talk();
   await nextTurn();
   t.mock.timers.tick(200);
@@ -482,7 +475,7 @@ test("talking ends by itself, and the other button or another game gives it up",
   events.talk();
   await nextTurn();
   events.button();
-  assert.equal(guide.state.phase, "idle");
+  assert.equal(guide.state.voice, undefined);
   t.mock.timers.tick(25_000);
   await nextTurn();
   assert.deepEqual(talked, ["start", "cancel"]);
@@ -507,8 +500,9 @@ test("a question that could not be heard says why and asks nothing", async t => 
   await nextTurn();
   events.talk();
   await nextTurn();
-  assert.equal(guide.state.phase, "error");
-  assert.equal(guide.state.hint, "没听清");
+  assert.deepEqual([guide.state.phase, guide.state.voice, guide.state.notice], ["idle", undefined, "没听清"]);
+  t.mock.timers.tick(4000);
+  assert.equal(guide.state.notice, undefined);
   assert.equal(requests.length, 0);
 });
 
@@ -522,9 +516,8 @@ test("the last answer stays while the player speaks and goes when the next quest
   events.talk();
   await nextTurn();
   t.mock.timers.tick(10_000);
-  assert.deepEqual([guide.state.phase, guide.state.hint, guide.state.marks.length, guide.state.run], ["listening", "old", 1, run]); // the same run: the caption slides on
+  assert.deepEqual([guide.state.phase, guide.state.hint, guide.state.marks.length, guide.state.run], ["showing", "old", 1, run]); // the same run: the caption slides on
   guide.onHintRead();
-  assert.equal(guide.state.phase, "listening");
   events.talk();
   await nextTurn();
   assert.deepEqual([guide.state.phase, guide.state.hint, guide.state.marks.length], ["capturing", "", 0]);
@@ -578,8 +571,6 @@ test("no press takes a caption away, and with nothing but captions on the screen
   assert.equal(requests.length, 2);
   events.captured(false, {}, [], requests[1].run);
   events.partial(requests[1].run, "", "two", []);
-  await press(); // changes nothing
-  assert.equal(guide.state.hint, "two");
   guide.dismiss();
   assert.deepEqual([guide.state.phase, ...passing()], ["idle", "one", "two"]);
   requests[1].resolve({ cancelled: true });
@@ -607,4 +598,49 @@ test("no press takes a caption away, and with nothing but captions on the screen
   router.MainRunningApp = { appid: 2, display_name: "Other" };
   t.mock.timers.tick(1000);
   assert.deepEqual(passing(), []); // not about this game
+});
+
+test("questions during an analysis wait in line and end nothing", async t => {
+  const { guide, requests, cancelled, events, talked } = setup(t, { get_settings: async () => ({ captions: true, both: true }), look: async () => ({}) });
+  const press = async (button = "button") => { t.mock.timers.tick(1000); events[button](); await nextTurn(); };
+  const answer = async (n, hint) => { requests[n].resolve({ hint, marks: [{}] }); await nextTurn(); t.mock.timers.tick(200); await nextTurn(); };
+  await press();
+  events.captured(false, {}, ["codex"], requests[0].run);
+  await press();
+  events.partial(requests[0].run, "", "one", []);
+  await press("talk");
+  assert.deepEqual([guide.state.phase, guide.state.hint, guide.state.voice, guide.state.queued], ["thinking", "one", "recording", 1]);
+  await press("talk");
+  await press(); await press();
+  assert.deepEqual([guide.state.queued, requests.length, cancelled.length], [3, 1, 0]); // and no more than that
+  await answer(0, "one");
+  assert.equal(requests.length, 1); // the other AI is not done yet
+  events.second(requests[0].run, "codex", "", "also", true, "");
+  await nextTurn(); t.mock.timers.tick(200); await nextTurn();
+  assert.deepEqual([requests.length, requests[1].question, guide.state.queued], [2, "", 2]);
+  assert.deepEqual([...guide.state.passing].map(p => p.text), ["one", "also"]);
+  await press("talk"); // speaking holds the line up
+  await answer(1, "two");
+  assert.equal(requests.length, 2);
+  await press(); // given up
+  t.mock.timers.tick(200); await nextTurn();
+  assert.deepEqual([requests.length, requests[2].question, talked.at(-1)], [3, "/voice", "cancel"]);
+  requests[2].resolve({ error: "failed" });
+  await nextTurn();
+  assert.deepEqual([guide.state.phase, guide.state.queued], ["error", 0]); // the rest would fail as well
+  t.mock.timers.tick(10_000); await nextTurn();
+  assert.equal(requests.length, 3);
+});
+
+test("another game empties the line", async t => {
+  const { guide, router, requests, events } = setup(t);
+  events.button();
+  await nextTurn();
+  t.mock.timers.tick(1000); events.button();
+  assert.equal(guide.state.queued, 1);
+  router.MainRunningApp = { appid: 2, display_name: "Other" };
+  t.mock.timers.tick(1000);
+  requests[0].resolve({ cancelled: true });
+  await nextTurn(); t.mock.timers.tick(200); await nextTurn();
+  assert.deepEqual([guide.state.queued, requests.length], [0, 1]);
 });

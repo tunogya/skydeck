@@ -216,8 +216,8 @@ type Mood = "resting" | "listening" | "thinking" | "failed";
 
 /** The crab, or the logo of the coach in use, has one fixed place at the edge of the screen. What went wrong stands
  * next to it, or below it at the top centre, so that it never moves itself. */
-const Mascot: FC<{ coach: CoachId; place: string; mood: Mood; color: string; logo: string; text: string; left: Left[] }> = (
-  { coach, place, mood, color, logo, text, left }) => {
+const Mascot: FC<{ coach: CoachId; place: string; mood: Mood; color: string; logo: string; text: string; queued: number; left: Left[] }> = (
+  { coach, place, mood, color, logo, text, queued, left }) => {
   const low = useLow(left);
   const right = place.endsWith("right");
   const centre = place === "top-center";
@@ -233,6 +233,10 @@ const Mascot: FC<{ coach: CoachId; place: string; mood: Mood; color: string; log
     }}>
       {mood === "listening" ? <Wave color={coach === "claude" ? color : logo} />
         : coach === "claude" ? <Crab color={color} mood={mood} /> : <Logo path={LOGOS[coach]} color={logo} mood={mood} />}
+      {queued > 0 && <div className={INK} style={{
+        fontSize: 15, lineHeight: "18px", whiteSpace: "nowrap", opacity: 0.8, color: coach === "claude" ? color : logo,
+        ...(centre ? { position: "absolute", right: `calc(50% + ${coach === "claude" || mood === "listening" ? 33 : 24}px)`, top: 9 } : {}),
+      }}>+{queued}</div>}
       {low !== undefined && <div className={INK} style={{
         fontSize: 15, lineHeight: "18px", whiteSpace: "nowrap", opacity: 0.8, color: coach === "claude" ? color : logo,
         // at the top centre it hangs on the side, so that the sign stays in the middle
@@ -274,7 +278,7 @@ const Shape: FC<{ mark: Mark; lang: string }> = ({ lang, mark: { type, label, x1
 };
 
 export const Overlay: FC = () => {
-  const { game, phase, lang, hint, hintRead, words, run, marks, colors, looking, settings, others, voices, lane: first, passing, left } = useGuide();
+  const { game, phase, lang, hint, hintRead, words, run, marks, colors, looking, settings, voice, notice, queued, others, voices, lane: first, passing, left } = useGuide();
   const root = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     guide.inkAreas = () => inkAreas(root.current);
@@ -285,8 +289,9 @@ export const Overlay: FC = () => {
     if (el) loadHintFont(el.ownerDocument);
   }, []);
   const atRest = !!game.name && !!settings?.crab_idle;
-  const busy = phase === "listening" || phase === "thinking" || phase === "showing" || phase === "error";
-  const mood: Mood = phase === "thinking" || phase === "listening" ? phase : phase === "error" ? "failed" : "resting";
+  const busy = !!voice || !!notice || phase === "thinking" || phase === "showing" || phase === "error";
+  const problem = notice || (phase === "error" ? hint : "");
+  const mood: Mood = voice === "recording" ? "listening" : problem ? "failed" : voice || phase === "thinking" ? "thinking" : "resting";
   const coach = settings?.coach ?? "claude";
   const own = coach === "claude" ? colors.crab : colors.logo;
   const pinned = !!settings?.pinned;
@@ -294,7 +299,7 @@ export const Overlay: FC = () => {
   // The earlier ones stay first, so that they slide on undisturbed.
   const captions: CaptionProps[] = passing.map((p) => ({ ...p, colors: inLane(p.lane), onRead: () => guide.onPassed(p.run, p.lane) }));
   const sign = (id: CoachId) => others.length ? id : undefined;
-  if (words && hint && (pinned || !hintRead) && (phase === "listening" || phase === "thinking" || phase === "showing"))
+  if (words && hint && (pinned || !hintRead) && (phase === "thinking" || phase === "showing"))
     captions.push({ run, text: hint, lang, lane: first, colors: inLane(first), sign: sign(coach), onRead: guide.onHintRead });
   if (busy) for (const v of voices) {
     const lane = first + others.indexOf(v.coach) + 1;
@@ -312,8 +317,8 @@ export const Overlay: FC = () => {
       {tick && <Tick />}
       {marks.map((mark, i) => <Shape key={i} mark={mark} lang={lang} />)}
       <Mascot coach={coach} place={settings?.crab ?? "top-center"} mood={mood} logo={colors.logo}
-        color={phase === "error" ? colors.error : own}
-        text={phase === "error" ? hint : ""} left={left[coach] ?? []} />
+        color={mood === "failed" ? colors.error : own} queued={queued}
+        text={problem} left={left[coach] ?? []} />
       {!pinned && captions.map((c) => <Caption key={`${c.run} ${c.lane}`} {...c} />)}
       {pinned && captions.length > 0 && <div style={{
         position: "absolute", left: "10%", right: "10%", top: "14%", display: "flex", flexDirection: "column", alignItems: "center", gap: 12,

@@ -668,17 +668,18 @@ print("1\\tbluez_input.AA\\tx\\n2\\talsa_output.a.monitor\\tx\\n3\\talsa_input.d
             real, main.capture = main.capture, fake_capture
             main.decky.DECKY_USER_HOME, old_home = home, main.decky.DECKY_USER_HOME
             try:
-                self.assertEqual(await say(p), {"question": "/voice"})
+                self.assertRegex((await say(p))["question"], r"^/voice\d+$")
                 levels = [e[1] for e in events if e[0] == "level"]
                 self.assertTrue(levels and all(l == 1 for l in levels), levels)
                 self.assertEqual(main.Recorder.level(bytes(3200)), 0)
                 with open(home + "/.local/bin/args") as f:
                     self.assertIn("--device=alsa_input.deck", f.read())
-                answer = await p.analyze("G", "/voice", False, 71)
-                self.assertEqual((answer["heard"], "error" in answer, p.sound, p.langs), ("先打谁", False, None, {}))
-                self.assertIn("再说一次", (await p.analyze("G", "/voice", False, 72))["error"])
-                put("mode", "deaf"); await p.stop_worker(); self.assertEqual(await say(p), {"question": "/voice"})
-                self.assertIn("听不了语音", (await p.analyze("G", "/voice", False, 73))["error"])
+                first, second = list(p.sounds)[0], (await say(p))["question"]
+                answer = await p.analyze("G", first, False, 71)
+                self.assertEqual((answer["heard"], "error" in answer, list(p.sounds), p.langs), ("先打谁", False, [second], {}))  # the other one still waits
+                self.assertIn("再说一次", (await p.analyze("G", first, False, 72))["error"])
+                put("mode", "deaf"); await p.stop_worker(); self.assertRegex((await say(p))["question"], r"^/voice\d+$")
+                self.assertIn("听不了语音", (await p.analyze("G", list(p.sounds)[-1], False, 73))["error"])
                 put("mode", "ok"); put("loud", "no"); self.assertIn("没有录到声音", (await say(p))["error"]); put("loud", "yes")
                 await p.start_talk("G"); await p.cancel_talk(); self.assertIsNone(p.recorder.proc)
                 p.settings["coach"] = "claude"

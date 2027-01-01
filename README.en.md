@@ -64,7 +64,7 @@ That address always points to the newest version. You can also download `skydeck
 | Input | What happens |
 | --- | --- |
 | Press R5 | Look at the current picture |
-| Press R5 again | Clear the marks; the next press asks anew. It does nothing while an analysis is running. With only comments on the screen it asks at once, and they slide on |
+| Press R5 again | Clear the marks; the next press asks anew. While an analysis is running, the question waits in line (up to 3, shown as +1 by the icon) and is sent with a fresh picture once the answer is there; spoken and typed questions do the same. With only comments on the screen it asks at once, and they slide on |
 | Press R5 twice quickly | Ask “why?” about the last hint, or first hear a bit more of it if something was held back, if it is less than 10 minutes old |
 | Skydeck in the quick access menu | Ask a question, switch automatic guidance, reread the last advice, change settings |
 
