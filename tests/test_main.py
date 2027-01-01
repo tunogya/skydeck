@@ -321,6 +321,18 @@ class Unit(unittest.TestCase):
                 self.assertEqual((await p.analyze("G", "", False, 4))["hint"], "turn 1 notes yes so far ja")
                 self.assertEqual(p.worker.proc.pid, pid)
                 self.assertEqual(main.Plugin._load_notes(p), {"G": "N1"})
+                main.IDLE_STOP, usual = .2, main.IDLE_STOP
+                try:
+                    slow = asyncio.create_task(p.analyze("G", "slow", False, 7))
+                    await asyncio.sleep(.5)
+                    self.assertEqual(p.worker.proc.pid, pid)  # not while it is writing
+                    await p.cancel(7); await slow
+                    process = p.worker.proc
+                    await p.warm_up("G"); await asyncio.sleep(.6)
+                    self.assertIsNone(p.worker); self.assertIsNotNone(process.returncode)
+                finally:
+                    main.IDLE_STOP = usual
+                self.assertIn("hint", await p.analyze("G", "", False, 8)); self.assertNotEqual(p.worker.proc.pid, pid)
                 await p.clear_notes("G")
                 self.assertEqual(p._load_notes(), {})
             finally:

@@ -109,7 +109,7 @@ The menu is in Chinese, so each setting is listed with its name there.
 
 - The AI can misread or miscalculate. Check important choices yourself.
 - An answer takes several seconds, too slow for fast action.
-- With several AIs commenting together, several programs run at the same time. The effect on the frame rate has not been measured yet.
+- With several AIs commenting together, several programs run at the same time. The effect on the frame rate has not been measured yet. All three take about 0.7 GB of memory. They close after five minutes without a question and start again with the next one.
 - While the agent's icon is always shown, the overlay stays on, which may cost a little battery or frame rate. You can turn that off.
 - Please don't use it in competitive online games.
 

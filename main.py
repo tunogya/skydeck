@@ -18,6 +18,7 @@ import decky
 
 SHOT_MAX_W, SHOT_MAX_H = 1280, 800
 ASK_TIMEOUT = 60
+IDLE_STOP = 300  # seconds without a question, after which the AI programs close: together they hold some 0.7 GB
 CANCEL_GRACE = 2  # give the CLI time to acknowledge an interrupt before discarding the worker
 THUMB_W, THUMB_H = 64, 40
 CELL_CHANGED = 24  # brightness steps (of 255) before a thumbnail cell counts as different
@@ -1126,6 +1127,7 @@ class Plugin:
             self.settings["captions"] = True
         # one seat for the main coach, and one for each AI when it is a second voice
         self.workers = {seat: None for seat in ("main", *COACHES)}
+        self.idle_timer = self.idle_task = None
         self.worker_locks = {seat: asyncio.Lock() for seat in self.workers}
         self.voices = {}  # by AI, the last question to it
         self.busy = False
@@ -1163,7 +1165,9 @@ class Plugin:
 
     async def _unload(self):
         self.buttons.stopping.set()
-        if tasks := {voice.task for voice in self.voices.values()} | ({self.left_task} if self.left_task else set()):
+        if self.idle_timer:
+            self.idle_timer.cancel()
+        if tasks := {voice.task for voice in self.voices.values()} | {t for t in (self.left_task, self.idle_task) if t}:
             for task in tasks:
                 task.cancel()
             await asyncio.wait(tasks)
@@ -1296,7 +1300,26 @@ class Plugin:
     def worker(self):
         return self.workers["main"]
 
+    def _watch_idle(self):
+        if self.idle_timer:
+            self.idle_timer.cancel()
+
+        def due():
+            self.idle_task = asyncio.create_task(self._stop_idle())
+        self.idle_timer = self.loop.call_later(IDLE_STOP, due)
+
+    async def _stop_idle(self):
+        """Give the game its memory back. The next question starts them again, which takes a second or two."""
+        for seat in self.workers:
+            async with self.worker_locks[seat]:  # a question that comes now waits, and then gets a new one
+                voice = self.voices.get(seat)
+                if not self.busy and (not voice or voice.task.done()):
+                    await self._drop_worker(seat)
+        if any(self.workers.values()):
+            self._watch_idle()  # one was at work
+
     async def _get_worker(self, game, seat="main"):
+        self._watch_idle()
         async with self.worker_locks[seat]:
             settings = self._for(game)
             coach = settings["coach"] if seat == "main" else seat
