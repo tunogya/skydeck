@@ -11,8 +11,8 @@ export interface Mark {
   step?: number; // order to do things in
   color?: string; // fits the picture around it
 }
-export type CoachId = "claude" | "codex" | "antigravity";
-export const NAMES: Record<CoachId, string> = { claude: "Claude", codex: "Codex", antigravity: "Antigravity" };
+export type CoachId = "claude" | "codex";
+export const NAMES: Record<CoachId, string> = { claude: "Claude", codex: "Codex" };
 /** An AI program that Skydeck can use, as found on this Deck. */
 export interface Coach {
   id: CoachId; name: string;
@@ -26,7 +26,6 @@ export interface Settings {
   both: boolean; // the others, if they are ready, add a caption each
   model: string; // of Claude
   codex_model: string; // empty: Codex's own default
-  antigravity_model: string; // the same
   effort: string;
   hotkey: string;
   crab: string; // where it lives, such as "top-center"
@@ -47,7 +46,7 @@ interface Answer {
   error?: string; busy?: boolean; cancelled?: boolean;
 }
 /** Chosen by the backend to stand out from what is behind the words on the last screenshot. */
-export interface Colors { crab: string; logo: string; error: string; lanes: [Lane, Lane, Lane] }
+export interface Colors { crab: string; logo: string; error: string; lanes: [Lane, Lane] }
 /** One for each of the captions. */
 export interface Lane { text: string; edge: string; crab: string; logo: string }
 /** What an AI that is not the main coach has to say. */
@@ -126,7 +125,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 export class Guide {
   state: State = { game: currentGame(), phase: "idle", lang: "", hint: "", lastHint: "", hintRead: false, words: true, run: 0, marks: [], auto: false, looking: false,
     others: [], voices: [], lastVoices: [], problems: {}, left: {},
-    colors: { crab: "#d97757", logo: "#ffffff", error: "#ff6b6b", lanes: [LANE, LANE, LANE] } };
+    colors: { crab: "#d97757", logo: "#ffffff", error: "#ff6b6b", lanes: [LANE, LANE] } };
   private listeners = new Set<() => void>();
   private hideTimer?: ReturnType<typeof setTimeout>;
   private autoTimer?: ReturnType<typeof setTimeout>;

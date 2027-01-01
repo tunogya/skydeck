@@ -2,20 +2,20 @@
 
 [简体中文](README.md) | **English**
 
-Let Claude, Codex or Antigravity look at your Steam Deck game and draw what to do next right on top of it.
+Let Claude or Codex look at your Steam Deck game and draw what to do next right on top of it.
 
 Skydeck is a [Decky Loader](https://decky.xyz) plugin. It is not built for one particular game. If it is on the screen, the coach can look at it: turn-based fights, puzzles, finding the way, or a menu that makes no sense.
 
-> **Before you use it**: every look sends a screenshot of your game to the AI company you chose (Anthropic, OpenAI or Google) and uses up the allowance of your own account. See [Privacy and usage](#privacy-and-usage).
+> **Before you use it**: every look sends a screenshot of your game to the AI company you chose (Anthropic or OpenAI) and uses up the allowance of your own account. See [Privacy and usage](#privacy-and-usage).
 
-![Concept picture: a fight in Slay the Spire 2. Claude numbers two cards in playing order, and Claude, Codex and Antigravity each send a comment](docs/concept.jpg)
+![Concept picture: a fight in Slay the Spire 2. Claude numbers two cards in playing order, and Claude and Codex each send a comment](docs/concept.jpg)
 
-> **This is a concept picture, not a real capture.** The marks, icons and comments look as they do in the plugin; the words and the advice are made-up samples. “Several AIs commenting together” is switched on here, but is off by default. Claude says: play the power first, then defend, to block the 4 damage. Codex: agreed, that uses exactly 3 energy. Antigravity: it only hits for 4 this turn, so go ahead with the power.
+> **This is a concept picture, not a real capture.** The marks, icons and comments look as they do in the plugin; the words and the advice are made-up samples. “Several AIs commenting together” is switched on here, but is off by default. Claude says: play the power first, then defend, to block the 4 damage. Codex: agreed, that uses exactly 3 energy.
 
 ## What it does
 
 - **Advice from the screen**: press R5 and the coach looks at the current picture. The advice slides across once, like a livestream comment. Circles, boxes and step numbers stay until you press R5 again, for two minutes at most. Marks without a number go away when the picture changes.
-- **Three AIs to choose from**: finds the Claude Code, Codex and Antigravity CLI that are installed and signed in on this Deck. Pick one as your coach.
+- **Two AIs to choose from**: finds Claude Code and Codex if they are installed and signed in on this Deck. Pick one as your coach.
 - **Several AIs commenting together**: once switched on, every question you ask by hand goes to every AI that is ready. Only the coach draws marks; the others each send a comment on a line of their own, with their icon in front.
 - **Typed questions**: ask something specific from the quick access menu, and the coach answers with the picture in view.
 - **No spoilers**: if you want to work things out yourself, set the hint depth to a light nudge or to pointing only. Press R5 twice quickly to hear a bit more, up to the full answer.
@@ -25,7 +25,7 @@ Skydeck is a [Decky Loader](https://decky.xyz) plugin. It is not built for one p
 - **Replies kept in Steam notes**: comments slide by and are gone. To look back, open the game's Steam notes: everything from one run or chapter is in one note, and the coach gives it a title, such as the character and build; a new run or chapter starts a new note. What is asked and said in the same fight or place reads on in one section; a new scene starts a new one. The newest scene is on top, and up to 20 are kept in each note. You can rename the notes. Your own notes are left alone.
 - **Game memory**: the coach writes down things like your deck, gear and quest for next time. Clear it in the settings when you start a new run or it got something wrong.
 - **Fitting colours**: words and marks pick colours that stand out from the picture behind them.
-- **Status icon**: the coach's icon sits translucent at the edge of the screen, at the top centre by default. Claude is a crab: walking means thinking, red means something went wrong. Codex and Antigravity have their own logos, which brighten and fade while thinking. If something goes wrong, the reason is written by the icon.
+- **Status icon**: the coach's icon sits translucent at the edge of the screen, at the top centre by default. Claude is a crab: walking means thinking, red means something went wrong. Codex has its own logo, which brightens and fades while thinking. If something goes wrong, the reason is written by the icon.
 - **Running low**: when 25% or less of the coach's allowance is left, small text beside the icon says how much.
 
 The plugin only looks at the picture. It does not touch the game's process or play for you.
@@ -40,7 +40,6 @@ The plugin only looks at the picture. It does not touch the game's process or pl
 | --- | --- | --- |
 | [Claude Code](https://code.claude.com/docs) | `claude auth login` | The default coach |
 | [Codex CLI](https://learn.chatgpt.com/docs/codex/cli) | `codex login` | Developed against 0.180.0; a version that is too old asks you to update |
-| [Antigravity CLI](https://antigravity.google/docs/cli/headless) | `agy` | Developed against 1.6.7. Sign in from a terminal on the Deck itself, as a sign-in made over SSH may not be found |
 
 Run the sign-in command in a terminal in the Deck's Desktop Mode. Skydeck's settings show whether each AI is ready, not installed or signed out.
 
@@ -77,7 +76,7 @@ The menu is in Chinese, so each setting is listed with its name there.
 | Setting | Default | Notes |
 | --- | --- | --- |
 | Own settings for this game (这个游戏单独设置) | Off | Shown while a game is running. When on, the coach, models, thinking effort, hint depth, marks, comments, pinned comments and several AIs are kept for this game alone; off returns to the common ones |
-| Coach (主教练) | Claude | Or Codex or Antigravity; only those that are ready are listed |
+| Coach (主教练) | Claude | Or Codex; only those that are ready are listed |
 | Hint depth (提示深度) | Full answer (直接给答案) | A light nudge (轻微提示) says what to think about, pointing only (只圈出关键) shows where to look; neither says what to do. The other AIs keep to it too |
 | Marks (圈注) | On | Without marks, the comment says everything in words |
 | Comments (弹幕) | On | Without comments you only get marks, except when there is nothing to mark or you typed a question. Marks or comments: one always stays on |
@@ -85,7 +84,7 @@ The menu is in Chinese, so each setting is listed with its name there.
 | Replies in Steam notes (回复写进 Steam 笔记) | On | One note for each run or chapter, titled by the coach, synced by Steam Cloud. Switching it off keeps the note that is there |
 | Answer language (回答语言) | That of the game (跟随游戏) | Once chosen, comments, labels and notes always use it; names on the screen stay as written |
 | Several AIs commenting together (多个 AI 一起发弹幕) | Off | Uses the allowance of each. Shown only when at least two AIs are ready and comments are on |
-| Model (模型) | Opus 5.6 for Claude | Codex and Antigravity start with their own default model |
+| Model (模型) | Opus 5.6 for Claude | Codex starts with its own default model |
 | My goal in this game (我在这个游戏里的目标) | Empty | Kept for each game; shown while a game is running |
 | Button (快捷键) | R5 | Or L4, L5, R4, or off (关闭) |
 | Agent's place (Agent 的位置) | Top centre | Where the icon sits: also the middle left and the four corners |
@@ -96,12 +95,12 @@ The menu is in Chinese, so each setting is listed with its name there.
 
 ## Privacy and usage
 
-- Each look sends **one screenshot** to the current coach: Claude (Anthropic), Codex (OpenAI) or Antigravity (Google). Any chat or names on the screen go with it.
+- Each look sends **one screenshot** to the current coach: Claude (Anthropic) or Codex (OpenAI). Any chat or names on the screen go with it.
 - The text sent along is the name of the game, your question, this game's goal and the AI's memory of it, the previous hint, the title of the Steam note in use, and the languages of Steam and of this game.
 - With several AIs commenting together, questions you ask by hand go to all that are ready, and each uses its own allowance. Automatic guidance asks the coach alone.
-- What these companies do with what they receive depends on their terms and the settings of your account. For example, whether Google uses what Antigravity is sent to improve its products depends on the telemetry setting in Antigravity.
+- What these companies do with what they receive depends on their terms and the settings of your account.
 - The AIs can only look and answer. They cannot run commands or read or write files.
-- Local screenshots are deleted after use. The Antigravity CLI keeps a copy of its own; Skydeck puts it in a separate temporary folder and deletes it at the next question or when the program ends, so it does not enter your Antigravity history. The AI's game memory and the settings are kept on the Deck. They are sent only with a look, and only those of the current game.
+- Local screenshots are deleted after use. The AI's game memory and the settings are kept on the Deck. They are sent only with a look, and only those of the current game.
 - The AIs' replies and the questions you type are written to the game's Steam notes, which Steam syncs to your Steam Cloud. You can switch this off in the settings.
 - Automatic guidance compares pictures on the Deck and asks only after a change. It skips empty screens and pictures answered in the last three minutes, but it still keeps using your allowance. With 10% or less of the coach's plan left it pauses, to keep the rest for your own questions.
 
@@ -109,7 +108,7 @@ The menu is in Chinese, so each setting is listed with its name there.
 
 - The AI can misread or miscalculate. Check important choices yourself.
 - An answer takes several seconds, too slow for fast action.
-- With several AIs commenting together, several programs run at the same time. The effect on the frame rate has not been measured yet. All three take about 0.7 GB of memory. They close after five minutes without a question and start again with the next one.
+- With several AIs commenting together, several programs run at the same time. The effect on the frame rate has not been measured yet. Both together take about 0.35 GB of memory. They close after five minutes without a question and start again with the next one.
 - While the agent's icon is always shown, the overlay stays on, which may cost a little battery or frame rate. You can turn that off.
 - Please don't use it in competitive online games.
 
@@ -118,11 +117,11 @@ The menu is in Chinese, so each setting is listed with its name there.
 ```bash
 npm ci --legacy-peer-deps
 npm run check     # TypeScript type check
-npm test          # unit tests; LIVE=1 really calls Claude, LIVE=codex or LIVE=antigravity the others
+npm test          # unit tests; LIVE=1 really calls Claude, LIVE=codex calls Codex
 ./package.sh      # build and pack into out/
 ```
 
-- `main.py`: screenshots, buttons, finding and calling Claude, Codex and Antigravity
+- `main.py`: screenshots, buttons, finding and calling Claude and Codex
 - `src/guide.ts`: the asking flow and state
 - `src/Overlay.tsx`: what is drawn on the game
 - `src/font.ts`: the font of the hints
@@ -145,4 +144,4 @@ To release, run `npm version minor --no-git-tag-version` (or `patch`, `major`) i
 
 The code is under the [BSD-3-Clause](LICENSE) license.
 
-Skydeck is a personal project, not affiliated with Anthropic, OpenAI, Google, Valve or any game company. Claude and the crab belong to Anthropic; Codex and its logo belong to OpenAI; Antigravity and its logo belong to Google. The logo's vector file comes from [Lobe Icons](https://github.com/lobehub/lobe-icons) (MIT). Hints are set in [Smiley Sans](https://github.com/atelier-anchor/smiley-sans) by atelierAnchor, under the SIL Open Font License 1.1. The concept picture is based on a scene from Slay the Spire 2, which belongs to Mega Crit.
+Skydeck is a personal project, not affiliated with Anthropic, OpenAI, Valve or any game company. Claude and the crab belong to Anthropic; Codex and its logo belong to OpenAI. The logo's vector file comes from [Lobe Icons](https://github.com/lobehub/lobe-icons) (MIT). Hints are set in [Smiley Sans](https://github.com/atelier-anchor/smiley-sans) by atelierAnchor, under the SIL Open Font License 1.1. The concept picture is based on a scene from Slay the Spire 2, which belongs to Mega Crit.

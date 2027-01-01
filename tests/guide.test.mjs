@@ -184,8 +184,8 @@ test("the replies of every AI go to the Steam notes, unless switched off or dism
   assert.equal(requests[0].title, "Ironclad");
   requests[0].resolve({ hint: "because", title: "Silent", scene: "Shop" });
   await first;
-  events.second(requests[0].run, "antigravity", "en", "late", true, "");
-  assert.equal(JSON.stringify(noted), JSON.stringify([["Game", ["coach: because", "Codex: half of it"], "Silent", "Shop", "why?"], ["Game", ["Antigravity: late"], "", "", ""]]));
+  events.second(requests[0].run, "codex", "en", "late", true, "");
+  assert.equal(JSON.stringify(noted), JSON.stringify([["Game", ["coach: because", "Codex: half of it"], "Silent", "Shop", "why?"], ["Game", ["Codex: late"], "", "", ""]]));
   const dismissed = guide.ask();
   t.mock.timers.tick(200); // our drawing leaves the screen first
   await nextTurn();
@@ -236,14 +236,14 @@ test("one note reads on within a scene and leaves the player's notes alone", asy
   await Promise.all([
     noteReplies(game, [{ hint: "play [A]\nthen \\B" }, { who: "Codex", hint: "agreed" }], "", "Elite"),
     noteReplies(game, [{ hint: "it hits hard" }], "", "Elite", "why [now]?"),
-    noteReplies(game, [{ who: "Antigravity", hint: "late" }]),
+    noteReplies(game, [{ who: "Codex", hint: "late" }]),
     noteReplies(game, [{ hint: "buy it" }], "", "Shop"),
   ]);
   const notes = read();
   assert.equal(notes.length, 2);
   assert.deepEqual(notes[0], own);
   assert.equal(notes[1].title, "Skydeck");
-  assert.equal(text(notes[1].content), "[b]TIME · Shop[/b]\nbuy it\n[b]TIME · Elite[/b]\nplay \\[A]\nthen \\\\B\nCodex: agreed\n[i]why \\[now]?[/i]\nit hits hard\nAntigravity: late\n");
+  assert.equal(text(notes[1].content), "[b]TIME · Shop[/b]\nbuy it\n[b]TIME · Elite[/b]\nplay \\[A]\nthen \\\\B\nCodex: agreed\n[i]why \\[now]?[/i]\nit hits hard\nCodex: late\n");
   assert.ok(saved.flat().every(n => !("not_persisted" in n)));
   assert.deepEqual(Array.from(cached.get("GameNotes/NotesByAppID/7"), n => n.id.slice(0, 7)), ["abc", "new", "skydeck"]);
 });
