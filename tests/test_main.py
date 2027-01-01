@@ -150,7 +150,7 @@ class Unit(unittest.TestCase):
                     self.assertGreaterEqual(contrast(color, rgb), main.READABLE, (name, color, rgb))
         dark = main.pick_colors(plain(0, 0, 0), "top-center")
         self.assertEqual(dark, {"crab": "#d97757", "logo": "#ffffff", "error": "#ff6b6b",
-                                "lanes": [{"text": "#ffffff", "edge": "#1c0f0a", "crab": "#d97757", "logo": "#ffffff"}] * 2})
+                                "lanes": [{"text": "#ffffff", "edge": "#1c0f0a", "crab": "#d97757", "logo": "#ffffff"}] * len(main.LANES)})
         self.assertEqual(main.pick_colors(plain(255, 255, 255), "top-center")["lanes"][0]["text"], "#1c0f0a")
         half = bytes(3 * main.THUMB_W * 20) + b"\xff" * (3 * main.THUMB_W * 20)  # dark above, bright below
         self.assertNotEqual(main.pick_colors(half, "top-left")["error"], main.pick_colors(half, "bottom-left")["error"])

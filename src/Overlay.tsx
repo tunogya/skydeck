@@ -124,14 +124,17 @@ const captionStyle = (lang: string, colors: Lane): CSSProperties => ({
   lineHeight: "36px", WebkitTextStroke: `3px ${colors.edge}d9`, paintOrder: "stroke fill",
 });
 
-interface CaptionProps { text: string; lang: string; lane: number; colors: Lane; sign?: CoachId; onRead: () => void }
+interface CaptionProps { run: number; hidden?: boolean; text: string; lang: string; lane: number; colors: Lane; sign?: CoachId; onRead: () => void }
 
 /** The hint slides by once, right to left, or the other way for a script that runs that way. Words still being written join at the end.
  * With several AIs each has a lane of its own, and its sign in front of the words. It crosses the whole picture, so besides a fitting colour it has an edge. */
 const Caption: FC<CaptionProps> = (
-  { text, lang, lane: number, colors, sign, onRead }) => {
+  { text, lang, lane: number, colors, sign, hidden, onRead }) => {
   const rtl = isRightToLeft(lang);
   const words = useRef<HTMLDivElement>(null);
+  const sliding = useRef<Animation | null>(null);
+  const read = useRef(onRead); // another one once the next question is asked
+  read.current = onRead;
   useEffect(() => {
     const el = words.current;
     const lane = el?.parentElement;
@@ -140,15 +143,18 @@ const Caption: FC<CaptionProps> = (
     const speed = lane.clientWidth / 7; // pixels per second
     const slide = el.animate(
       [{ transform: "translateX(0)" }, { transform: `translateX(${rtl ? far : -far}px)` }], { duration: far / speed * 1000 });
+    sliding.current = slide;
     const timer = setInterval(() => {
       const [now, all] = [el.getBoundingClientRect(), lane.getBoundingClientRect()];
-      if (rtl ? now.left > all.right : now.right < all.left) onRead();
+      if (rtl ? now.left > all.right : now.right < all.left) read.current();
     }, 250);
     return () => { slide.cancel(); clearInterval(timer); };
   }, [rtl]);
+  // Out of sight for the screenshot, and then on from the same place.
+  useEffect(() => { hidden ? sliding.current?.pause() : sliding.current?.play(); }, [hidden]);
   return (
     // The whole lane counts as ours: the words move while a screenshot is being taken.
-    <div className={INK} style={{ position: "absolute", left: 0, right: 0, top: `${14 + 6 * number}%`, height: 36 }}>
+    <div className={INK} style={{ position: "absolute", left: 0, right: 0, top: `${14 + 6 * number}%`, height: 36, visibility: hidden ? "hidden" : "visible" }}>
       <div ref={words} lang={lang || "zh-CN"} dir={rtl ? "rtl" : "ltr"} style={{
         position: "absolute", [rtl ? "right" : "left"]: "100%", whiteSpace: "nowrap", ...captionStyle(lang, colors),
       }}>
@@ -256,7 +262,7 @@ const Shape: FC<{ mark: Mark; lang: string }> = ({ lang, mark: { type, label, x1
 };
 
 export const Overlay: FC = () => {
-  const { game, phase, lang, hint, hintRead, words, run, marks, colors, looking, settings, others, voices, left } = useGuide();
+  const { game, phase, lang, hint, hintRead, words, run, marks, colors, looking, settings, others, voices, lane: first, passing, left } = useGuide();
   const root = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     guide.inkAreas = () => inkAreas(root.current);
@@ -272,20 +278,22 @@ export const Overlay: FC = () => {
   const coach = settings?.coach ?? "claude";
   const own = coach === "claude" ? colors.crab : colors.logo;
   const pinned = !!settings?.pinned;
-  const captions: CaptionProps[] = [];
+  const inLane = (lane: number) => colors.lanes[Math.min(lane, colors.lanes.length - 1)];
+  // The earlier ones stay first, so that they slide on undisturbed.
+  const captions: CaptionProps[] = passing.map((p) => ({ ...p, colors: inLane(p.lane), hidden: phase === "capturing", onRead: () => guide.onPassed(p.run, p.lane) }));
   const sign = (id: CoachId) => others.length ? id : undefined;
   if (words && hint && (pinned || !hintRead) && (phase === "listening" || phase === "thinking" || phase === "showing"))
-    captions.push({ text: hint, lang, lane: 0, colors: colors.lanes[0], sign: sign(coach), onRead: guide.onHintRead });
+    captions.push({ run, text: hint, lang, lane: first, colors: inLane(first), sign: sign(coach), onRead: guide.onHintRead });
   if (busy) for (const v of voices) {
-    const lane = others.indexOf(v.coach) + 1;
-    if (v.hint && (pinned || !v.read) && lane)
-      captions.push({ text: v.hint, lang: v.lang, lane, colors: colors.lanes[lane], sign: v.coach, onRead: () => guide.onSecondRead(v.coach) });
+    const lane = first + others.indexOf(v.coach) + 1;
+    if (v.hint && (pinned || !v.read) && lane > first)
+      captions.push({ run, text: v.hint, lang: v.lang, lane, colors: inLane(lane), sign: v.coach, onRead: () => guide.onSecondRead(v.coach) });
   }
   // gamescope only takes a screenshot when a new frame arrives, and a still menu never sends
   // any. One faint blinking pixel does.
   const tick = looking || phase === "capturing";
-  if (!atRest && !busy) return tick ? <Tick /> : null;
-  // The screenshot for the coach is taken while "capturing": only the crab or logo may be on it.
+  if (!atRest && !busy && !passing.length) return tick ? <Tick /> : null;
+  // The screenshot for the coach is taken while "capturing": only the crab or logo may be seen on it.
   return (
     <div id="skydeck-overlay" ref={attach} style={{ position: "fixed", inset: 0, zIndex: 7002, pointerEvents: "none" }}>
       <KeepComposited />
@@ -294,13 +302,13 @@ export const Overlay: FC = () => {
       <Mascot coach={coach} place={settings?.crab ?? "top-center"} mood={mood} logo={colors.logo}
         color={phase === "error" ? colors.error : own}
         text={phase === "error" ? hint : ""} left={left[coach] ?? []} />
-      {!pinned && captions.map((c) => <Caption key={`${run} ${c.lane}`} {...c} />)}
+      {!pinned && captions.map((c) => <Caption key={`${c.run} ${c.lane}`} {...c} />)}
       {pinned && captions.length > 0 && <div style={{
         position: "absolute", left: "10%", right: "10%", top: "14%", display: "flex", flexDirection: "column", alignItems: "center", gap: 12,
       }}>
         {/* every AI that was asked has its place from the start, so that a late answer does not move the others */}
         {[coach, ...others].map((_, lane) => {
-          const c = captions.find((one) => one.lane === lane);
+          const c = captions.find((one) => one.run === run && one.lane === first + lane);
           return <div key={`${run} ${lane}`} style={{ minHeight: 36 }}>{c && <Pinned {...c} />}</div>;
         })}
       </div>}

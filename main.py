@@ -263,7 +263,7 @@ HINT_COLORS = ("#ffffff", "#1c0f0a")
 READABLE = 3.5  # contrast; large bold text needs 3 (WCAG)
 MARK_COLORS = ("#ffd23f", "#3fe0ff", "#ff6ad5", "#8dff5a", "#ffffff")
 DISTINCT = 50  # distance between two colours (CIE Lab) from which a thin line is easy to spot
-LANES = ((0, 0.14, 1, 0.19), (0, 0.2, 1, 0.25))  # where the captions slide: the coach, then the other
+LANES = tuple((0, top, 1, top + 0.05) for top in (0.14, 0.2, 0.26, 0.32))  # where the captions slide; new ones keep clear of earlier ones
 CRAB_AREAS = {
     "top-center": (0.36, 0.05, 0.64, 0.1), "middle-left": (0, 0.45, 0.26, 0.55),
     "top-left": (0, 0, 0.26, 0.09), "top-right": (0.74, 0, 1, 0.09),

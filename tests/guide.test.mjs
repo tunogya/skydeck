@@ -526,7 +526,37 @@ test("the last answer stays while the player speaks and goes when the next quest
   events.talk();
   await nextTurn();
   assert.deepEqual([guide.state.phase, guide.state.hint, guide.state.marks.length], ["capturing", "", 0]);
+  assert.equal(guide.state.passing.length, 0); // it had been read
   t.mock.timers.tick(200);
   await nextTurn();
   assert.equal(requests.length, 2);
+});
+
+test("a caption still sliding goes on during the next question, and the new one takes a free lane", async t => {
+  const { guide, requests, events } = setup(t);
+  const lanes = () => [guide.state.lane, [...guide.state.passing].map(p => [p.text, p.lane])];
+  const say = async (n, hint) => {
+    events.talk();
+    await nextTurn();
+    events.talk();
+    await nextTurn();
+    t.mock.timers.tick(200);
+    await nextTurn();
+    requests[n].resolve({ hint, marks: [] });
+    await nextTurn();
+  };
+  await say(0, "one");
+  assert.deepEqual(lanes(), [0, []]);
+  await say(1, "two");
+  assert.deepEqual(lanes(), [1, [["one", 0]]]);
+  await say(2, "three");
+  assert.deepEqual(lanes(), [0, [["two", 1]]]); // only the last one is kept
+  guide.onHintRead();
+  assert.equal(guide.state.phase, "showing"); // "two" is still on its way
+  const [{ run, lane }] = guide.state.passing;
+  guide.onPassed(run, lane);
+  assert.equal(guide.state.phase, "idle");
+  await say(3, "four");
+  events.button();
+  assert.deepEqual([guide.state.phase, guide.state.passing.length], ["idle", 0]);
 });
