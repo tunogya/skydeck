@@ -4,7 +4,7 @@ import { FC, useEffect, useRef, useState } from "react";
 import { FaMapSigns } from "react-icons/fa";
 import { version } from "../package.json";
 import { copyText } from "./clipboard";
-import { clearNotes, Coach, currentGame, getCoaches, getNotes, guide, useGuide } from "./guide";
+import { clearNotes, Coach, CoachId, currentGame, getCoaches, getNotes, guide, NAMES, useGuide } from "./guide";
 import { canDrawOverGames, Overlay } from "./Overlay";
 
 const MODELS = [
@@ -12,10 +12,11 @@ const MODELS = [
   { data: "claude-sonnet-5-6", label: "Sonnet 5.6（均衡）" },
   { data: "claude-haiku-5-5", label: "Haiku 5.5（最省）" },
 ];
+const SIGN_IN = { claude: "claude auth login", codex: "codex login", antigravity: "agy" };
 const coachStatus = ({ id, name, state, problem }: Coach) =>
   state === "ready" ? `${name}：可以使用`
     : state === "missing" ? `${name}：未安装`
-    : state === "signed_out" ? `${name}：未登录，请在桌面模式的终端运行 ${id === "claude" ? "claude auth login" : "codex login"}`
+    : state === "signed_out" ? `${name}：未登录，请在桌面模式的终端运行 ${SIGN_IN[id]}`
     : `${name}：${problem ?? "没有正常响应"}`;
 const EFFORTS = [
   { data: "low", label: "快速" },
@@ -58,7 +59,7 @@ const Update: FC = () => {
 };
 
 const Panel: FC = () => {
-  const { settings, auto, lastHint, seconds, lastSecond, secondProblem } = useGuide();
+  const { settings, auto, lastHint, seconds, lastVoices, problems } = useGuide();
   const [question, setQuestion] = useState("");
   const game = currentGame();
   const [goal, setGoal] = useState<string>();
@@ -68,28 +69,24 @@ const Panel: FC = () => {
   useEffect(() => { getNotes(game).then(setNotes).catch(console.error); }, [game, lastHint]);
   if (!settings) return <PanelSection title="正在加载…" />;
 
-  const codex = settings.coach === "codex";
-  const coachName = codex ? "Codex" : "Claude";
   // The coach in use stays on the list even when something is wrong with it.
-  const coachOptions = (coaches ?? [{ id: settings.coach, name: coachName, state: "ready" } as Coach])
+  const coachOptions = (coaches ?? [{ id: settings.coach, name: NAMES[settings.coach], state: "ready" } as Coach])
     .filter((c) => c.state === "ready" || c.id === settings.coach).map((c) => ({ data: c.id, label: c.name }));
-  const codexModels = coaches?.find((c) => c.id === "codex")?.models ?? [];
-  const codexOptions = [
-    { data: "", label: "Codex 默认" }, ...codexModels.map((m) => ({ data: m.id, label: m.name })),
-    ...(settings.codex_model && !codexModels.some((m) => m.id === settings.codex_model)
-      ? [{ data: settings.codex_model, label: settings.codex_model }] : []),
-  ];
-
-  const canBoth = coaches?.every((c) => c.state === "ready");
-  const both = canBoth && settings.both;
-  const claudeModel = <PanelSectionRow key="claude">
-    <DropdownItem label={both ? "Claude 模型" : "模型"} rgOptions={MODELS} selectedOption={settings.model}
-      onChange={(o) => guide.save("model", o.data)} />
-  </PanelSectionRow>;
-  const codexModel = <PanelSectionRow key="codex">
-    <DropdownItem label={both ? "Codex 模型" : "模型"} rgOptions={codexOptions} selectedOption={settings.codex_model}
-      onChange={(o) => guide.save("codex_model", o.data)} />
-  </PanelSectionRow>;
+  const others = coaches?.filter((c) => c.state === "ready" && c.id !== settings.coach) ?? [];
+  const inUse = [settings.coach, ...(settings.both ? others.map((c) => c.id) : [])];
+  const modelOf = (id: CoachId) => {
+    const key = id === "claude" ? "model" : `${id}_model` as const;
+    const found = coaches?.find((c) => c.id === id)?.models ?? [];
+    const chosen = settings[key];
+    const options = id === "claude" ? MODELS : [
+      { data: "", label: `${NAMES[id]} 默认` }, ...found.map((m) => ({ data: m.id, label: m.name })),
+      ...(chosen && !found.some((m) => m.id === chosen) ? [{ data: chosen, label: chosen }] : []),
+    ];
+    return <PanelSectionRow key={id}>
+      <DropdownItem label={inUse.length > 1 ? `${NAMES[id]} 模型` : "模型"} rgOptions={options} selectedOption={chosen}
+        onChange={(o) => guide.save(key, o.data)} />
+    </PanelSectionRow>;
+  };
 
   return <>
     <PanelSection title={game || "没有运行中的游戏"}>
@@ -102,7 +99,7 @@ const Panel: FC = () => {
         <ButtonItem layout="below" disabled={!question.trim()} onClick={() => guide.askFromMenu(question)}>提问</ButtonItem>
       </PanelSectionRow>
       {lastHint && <PanelSectionRow>{lastHint}{seconds ? `（${seconds} 秒）` : ""}</PanelSectionRow>}
-      {lastSecond && <PanelSectionRow>{lastSecond.coach === "codex" ? "Codex" : "Claude"}：{lastSecond.hint}</PanelSectionRow>}
+      {lastVoices.map((v) => <PanelSectionRow key={v.coach}>{NAMES[v.coach]}：{v.hint}</PanelSectionRow>)}
       <PanelSectionRow>
         <ToggleField label="自动指导" description="画面变化并停稳后自动分析，会持续消耗用量"
           checked={auto} disabled={!game} onChange={guide.setAuto} />
@@ -122,14 +119,14 @@ const Panel: FC = () => {
           description={<>{coaches ? coaches.map((c) => <div key={c.id}>{coachStatus(c)}</div>) : "正在检测已安装的 AI…"}</>}
           onChange={(o) => guide.save("coach", o.data)} />
       </PanelSectionRow>
-      {canBoth && <PanelSectionRow>
-        <ToggleField label="两个 AI 一起发弹幕" checked={settings.both} onChange={(on) => guide.save("both", on)}
+      {others.length > 0 && <PanelSectionRow>
+        <ToggleField label="多个 AI 一起发弹幕" checked={settings.both} onChange={(on) => guide.save("both", on)}
           description={<>
-            <div>手动提问时两边都问，同时消耗两边的用量。圈注只由主教练画</div>
-            {settings.both && secondProblem && <div>上次没发出来：{secondProblem}</div>}
+            <div>手动提问时，所有可用的 AI 都会回答，各自消耗用量。圈注只由主教练画</div>
+            {settings.both && others.map((c) => problems[c.id] && <div key={c.id}>上次没发出来：{problems[c.id]}</div>)}
           </>} />
       </PanelSectionRow>}
-      {both ? (codex ? [codexModel, claudeModel] : [claudeModel, codexModel]) : codex ? codexModel : claudeModel}
+      {inUse.map(modelOf)}
       {game && <PanelSectionRow>
         <TextField label="我在这个游戏里的目标" value={goal ?? settings.goals[game] ?? ""}
           onChange={(e) => setGoal(e.target.value)}

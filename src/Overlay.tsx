@@ -94,25 +94,29 @@ const Crab: FC<{ color: string; mood: Mood }> = ({ color, mood }) => {
   );
 };
 
-// The Codex logo, whole and unchanged. While Codex works it only breathes: brighter and fainter in turn.
+// The Codex logo, whole and unchanged. While its AI works a logo only breathes: brighter and fainter in turn.
 // Path from @lobehub/icons-static-svg (MIT).
 const CODEX_LOGO = "M8.086.457a6.105 6.105 0 013.046-.415c1.333.153 2.521.72 3.564 1.7a.117.117 0 00.107.029c1.408-.346 2.762-.224 4.061.366l.063.03.154.076c1.357.703 2.33 1.77 2.918 3.198.278.679.418 1.388.421 2.126a5.655 5.655 0 01-.18 1.631.167.167 0 00.04.155 5.982 5.982 0 011.578 2.891c.385 1.901-.01 3.615-1.183 5.14l-.182.22a6.063 6.063 0 01-2.934 1.851.162.162 0 00-.108.102c-.255.736-.511 1.364-.987 1.992-1.199 1.582-2.962 2.462-4.948 2.451-1.583-.008-2.986-.587-4.21-1.736a.145.145 0 00-.14-.032c-.518.167-1.04.191-1.604.185a5.924 5.924 0 01-2.595-.622 6.058 6.058 0 01-2.146-1.781c-.203-.269-.404-.522-.551-.821a7.74 7.74 0 01-.495-1.283 6.11 6.11 0 01-.017-3.064.166.166 0 00.008-.074.115.115 0 00-.037-.064 5.958 5.958 0 01-1.38-2.202 5.196 5.196 0 01-.333-1.589 6.915 6.915 0 01.188-2.132c.45-1.484 1.309-2.648 2.577-3.493.282-.188.55-.334.802-.438.286-.12.573-.22.861-.304a.129.129 0 00.087-.087A6.016 6.016 0 015.635 2.31C6.315 1.464 7.132.846 8.086.457zm-.804 7.85a.848.848 0 00-1.473.842l1.694 2.965-1.688 2.848a.849.849 0 001.46.864l1.94-3.272a.849.849 0 00.007-.854l-1.94-3.393zm5.446 6.24a.849.849 0 000 1.695h4.848a.849.849 0 000-1.696h-4.848z";
 
+// The Antigravity logo, whole and in one colour. Same source.
+const ANTIGRAVITY_LOGO = "M21.751 22.607c1.34 1.005 3.35.335 1.508-1.508C17.73 15.74 18.904 1 12.037 1 5.17 1 6.342 15.74.815 21.1c-2.01 2.009.167 2.511 1.507 1.506 5.192-3.517 4.857-9.714 9.715-9.714 4.857 0 4.522 6.197 9.714 9.715z";
+const LOGOS = { codex: CODEX_LOGO, antigravity: ANTIGRAVITY_LOGO };
+
 const BREATH = [0.55, 0.7, 0.85, 0.7, 0.55, 0.4];
 
-const CodexLogo: FC<{ color: string; mood: Mood }> = ({ color, mood }) => {
+const Logo: FC<{ path: string; color: string; mood: Mood }> = ({ path, color, mood }) => {
   const step = useSteps(mood);
   return (
     <svg width="36" height="36" viewBox="0 0 24 24"
       style={{ flexShrink: 0, opacity: mood === "resting" ? 0.4 : mood === "failed" ? 0.7 : BREATH[step % BREATH.length] }}>
-      <path fill={color} fillRule="evenodd" clipRule="evenodd" d={CODEX_LOGO} />
+      <path fill={color} fillRule="evenodd" clipRule="evenodd" d={path} />
     </svg>
   );
 };
 
 /** The hint slides by once, right to left, or the other way for a script that runs that way. Words still being written join at the end.
- * With two AIs each has a lane of its own, and its sign in front of the words. It crosses the whole picture, so besides a fitting colour it has an edge. */
-const Caption: FC<{ text: string; lang: string; lane: 0 | 1; colors: Lane; sign?: CoachId; onRead: () => void }> = (
+ * With several AIs each has a lane of its own, and its sign in front of the words. It crosses the whole picture, so besides a fitting colour it has an edge. */
+const Caption: FC<{ text: string; lang: string; lane: number; colors: Lane; sign?: CoachId; onRead: () => void }> = (
   { text, lang, lane: number, colors, sign, onRead }) => {
   const rtl = isRightToLeft(lang);
   const words = useRef<HTMLDivElement>(null);
@@ -132,7 +136,7 @@ const Caption: FC<{ text: string; lang: string; lane: 0 | 1; colors: Lane; sign?
   }, [rtl]);
   return (
     // The whole lane counts as ours: the words move while a screenshot is being taken.
-    <div className={INK} style={{ position: "absolute", left: 0, right: 0, top: number ? "20%" : "14%", height: 36 }}>
+    <div className={INK} style={{ position: "absolute", left: 0, right: 0, top: `${14 + 6 * number}%`, height: 36 }}>
       <div ref={words} lang={lang || "zh-CN"} dir={rtl ? "rtl" : "ltr"} style={{
         position: "absolute", [rtl ? "right" : "left"]: "100%", display: "flex", alignItems: "center", gap: 10, whiteSpace: "nowrap", fontFamily: hintFont(lang),
         color: colors.text, fontSize: 29, fontWeight: 400, lineHeight: "36px", WebkitTextStroke: `3px ${colors.edge}d9`, paintOrder: "stroke fill",
@@ -140,8 +144,8 @@ const Caption: FC<{ text: string; lang: string; lane: 0 | 1; colors: Lane; sign?
         {sign === "claude" && <svg width="42" height="28" viewBox="0 0 18 12" shapeRendering="crispEdges" style={{ flexShrink: 0 }}>
           <path fill={colors.crab} stroke="none" fillRule="evenodd" d={crabPath({})} />
         </svg>}
-        {sign === "codex" && <svg width="30" height="30" viewBox="0 0 24 24" style={{ flexShrink: 0 }}>
-          <path fill={colors.logo} stroke="none" fillRule="evenodd" clipRule="evenodd" d={CODEX_LOGO} />
+        {sign && sign !== "claude" && <svg width="30" height="30" viewBox="0 0 24 24" style={{ flexShrink: 0 }}>
+          <path fill={colors.logo} stroke="none" fillRule="evenodd" clipRule="evenodd" d={LOGOS[sign]} />
         </svg>}
         <span>{text}</span>
       </div>
@@ -151,7 +155,7 @@ const Caption: FC<{ text: string; lang: string; lane: 0 | 1; colors: Lane; sign?
 
 type Mood = "resting" | "thinking" | "failed";
 
-/** The crab, or the logo of Codex, has one fixed place at the edge of the screen. What went wrong stands
+/** The crab, or the logo of the coach in use, has one fixed place at the edge of the screen. What went wrong stands
  * next to it, or below it at the top centre, so that it never moves itself. */
 const Mascot: FC<{ coach: CoachId; place: string; mood: Mood; color: string; logo: string; text: string }> = (
   { coach, place, mood, color, logo, text }) => {
@@ -167,7 +171,7 @@ const Mascot: FC<{ coach: CoachId; place: string; mood: Mood; color: string; log
       display: "flex", flexDirection: centre ? "column" : right ? "row-reverse" : "row", alignItems: "center", gap: centre ? 2 : 10, maxWidth: "76%",
       color, fontSize: 22, fontWeight: 600, lineHeight: "30px",
     }}>
-      {coach === "codex" ? <CodexLogo color={logo} mood={mood} /> : <Crab color={color} mood={mood} />}
+      {coach === "claude" ? <Crab color={color} mood={mood} /> : <Logo path={LOGOS[coach]} color={logo} mood={mood} />}
       {text && <div>{text}</div>}
     </div>
   );
@@ -214,7 +218,7 @@ const Shape: FC<{ mark: Mark; lang: string }> = ({ lang, mark: { type, label, x1
 };
 
 export const Overlay: FC = () => {
-  const { phase, lang, hint, hintRead, run, marks, colors, looking, settings, together, second } = useGuide();
+  const { phase, lang, hint, hintRead, run, marks, colors, looking, settings, others, voices } = useGuide();
   const inGame = useInGame();
   const root = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
@@ -229,7 +233,7 @@ export const Overlay: FC = () => {
   const busy = phase === "thinking" || phase === "showing" || phase === "error";
   const mood: Mood = phase === "thinking" ? phase : phase === "error" ? "failed" : "resting";
   const coach = settings?.coach ?? "claude";
-  const own = coach === "codex" ? colors.logo : colors.crab;
+  const own = coach === "claude" ? colors.crab : colors.logo;
   const caption = hint && !hintRead && (phase === "thinking" || phase === "showing");
   // gamescope only takes a screenshot when a new frame arrives, and a still menu never sends
   // any. One faint blinking pixel does.
@@ -244,9 +248,12 @@ export const Overlay: FC = () => {
       <Mascot coach={coach} place={settings?.crab ?? "top-center"} mood={mood} logo={colors.logo}
         color={phase === "error" ? colors.error : own}
         text={phase === "error" ? hint : ""} />
-      {caption && <Caption key={run} text={hint} lang={lang} lane={0} colors={colors.lanes[0]} sign={together ? coach : undefined} onRead={guide.onHintRead} />}
-      {second?.hint && !second.read && busy &&
-        <Caption key={`${run} second`} text={second.hint} lang={second.lang} lane={1} colors={colors.lanes[1]} sign={second.coach} onRead={guide.onSecondRead} />}
+      {caption && <Caption key={run} text={hint} lang={lang} lane={0} colors={colors.lanes[0]} sign={others.length ? coach : undefined} onRead={guide.onHintRead} />}
+      {busy && voices.filter((v) => v.hint && !v.read && others.includes(v.coach)).map((v) => {
+        const lane = others.indexOf(v.coach) + 1;
+        return <Caption key={`${run} ${v.coach}`} text={v.hint} lang={v.lang} lane={lane} colors={colors.lanes[lane]} sign={v.coach}
+          onRead={() => guide.onSecondRead(v.coach)} />;
+      })}
     </div>
   );
 };
