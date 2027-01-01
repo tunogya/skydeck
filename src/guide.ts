@@ -89,7 +89,7 @@ export interface State {
 
 const getSettings = callable<[], Settings>("get_settings");
 const setSetting = callable<[key: string, value: unknown, game: string], Settings>("set_setting");
-const analyze = callable<[game: string, question: string, auto: boolean, run: number, steamLang: string, noteTitle: string], Answer>("analyze");
+const analyze = callable<[game: string, question: string, auto: boolean, run: number, steamLang: string, noteTitle: string, covered: Area[]], Answer>("analyze");
 const look = callable<[covered: Area[]], Look>("look");
 const cancel = callable<[run: number], void>("cancel");
 export const getCoaches = callable<[], Coach[]>("get_coaches");
@@ -440,12 +440,12 @@ export class Guide {
     const run = ++this.run;
     this.question = question === VOICE ? "" : FOLLOW_UPS[question] ?? question;
     this.unnoted = [];
-    // Words still sliding by go on after the screenshot, and the new ones take a free lane.
+    // Words still sliding by go on undisturbed, and the new ones take a free lane. The coach is told to overlook them.
     const sliding = auto || again ? [] : this.sliding();
     const passing = auto ? [] : sliding.length ? sliding : this.state.passing;
     const taken = passing.map((p) => p.lane);
     const lane = Math.min(...taken) >= (this.state.settings?.both ? 2 : 1) ? 0 : Math.max(...taken) + 1;
-    // Our own drawing must be gone before the screenshot is taken.
+    // The rest of our drawing must be gone before the screenshot is taken.
     const wasVisible = this.state.phase !== "idle";
     const words = this.state.settings?.captions !== false || !!question.trim() || (this.state.settings?.depth ?? "answer") !== "answer";
     this.set({ phase: "capturing", run, hintRead: false, words, hint: "", marks: [], others: [], voices: [], lane, passing, lastVoices: [] });
@@ -457,7 +457,7 @@ export class Guide {
       const [language, title] = await Promise.all([steamLanguage(), this.noteTitle()]);
       if (!this.current(run)) return;
       this.screen = "same" as Screen; // changes while we wait
-      this.pending = { run, answer: analyze(this.state.game.name, question, auto, run, language, title) };
+      this.pending = { run, answer: analyze(this.state.game.name, question, auto, run, language, title, this.inkAreas()) };
       this.watchScreen(run, !again).catch(console.error);
       answer = await this.pending.answer;
     } catch (e) {

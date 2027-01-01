@@ -17,7 +17,7 @@ function setup(t, overrides = {}) {
   const requests = [], cancelled = [], events = {}, noted = [], talked = [];
   const rpc = {
     get_settings: async () => ({ captions: true }),
-    analyze: (game, question, auto, run, language, title) => new Promise(resolve => requests.push({ game, question, auto, run, title, resolve })),
+    analyze: (game, question, auto, run, language, title, covered) => new Promise(resolve => requests.push({ game, question, auto, run, title, covered, resolve })),
     cancel: async run => cancelled.push(run),
     warm_up: async () => {},
     stop_worker: async () => {},
@@ -545,7 +545,9 @@ test("a caption still sliding goes on during the next question, and the new one 
     requests[n].resolve({ hint, marks: [] });
     await nextTurn();
   };
+  guide.inkAreas = () => [[0, .14, 1, .19]];
   await say(0, "one");
+  assert.deepEqual(requests[0].covered, [[0, .14, 1, .19]]); // the caption may be on the screenshot
   assert.deepEqual(lanes(), [0, []]);
   await say(1, "two");
   assert.deepEqual(lanes(), [1, [["one", 0]]]);
