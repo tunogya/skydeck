@@ -39,7 +39,7 @@ Skydeck 是一个 [Decky Loader](https://decky.xyz) 插件。它不针对某个�
    https://github.com/tunogya/skydeck/releases/latest/download/skydeck.zip
    ```
 
-这个地址总是指向最新版。也可以在 [Releases](https://github.com/tunogya/skydeck/releases) 下载 `skydeck.zip`，放到 Deck 上，再选择 **Install plugin from ZIP file**。更新时重复同样的步骤。
+这个地址总是指向最新版。也可以在 [Releases](https://github.com/tunogya/skydeck/releases) 下载 `skydeck.zip`，放到 Deck 上，再选择 **Install plugin from ZIP file**。更新时重复同样的步骤；Skydeck 菜单最下面可以一键复制这个地址，也能看到当前版本。
 
 ## 怎么用
 

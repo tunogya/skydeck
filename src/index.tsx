@@ -1,7 +1,9 @@
 import { definePlugin, routerHook } from "@decky/api";
 import { ButtonItem, DropdownItem, PanelSection, PanelSectionRow, SliderField, staticClasses, TextField, ToggleField } from "@decky/ui";
-import { FC, useEffect, useState } from "react";
+import { FC, useEffect, useRef, useState } from "react";
 import { FaMapSigns } from "react-icons/fa";
+import { version } from "../package.json";
+import { copyText } from "./clipboard";
 import { clearNotes, Coach, currentGame, getCoaches, getNotes, guide, useGuide } from "./guide";
 import { canDrawOverGames, Overlay } from "./Overlay";
 
@@ -29,6 +31,31 @@ const PLACES = [
   { data: "top-right", label: "右上角" },
 ];
 const HOTKEYS = [...["L4", "L5", "R4", "R5"].map((b) => ({ data: b, label: `长按 ${b}` })), { data: "none", label: "关闭" }];
+
+const UPDATE_URL = "https://github.com/tunogya/skydeck/releases/latest/download/skydeck.zip";
+
+const Update: FC = () => {
+  const place = useRef<HTMLDivElement>(null);
+  const [copied, setCopied] = useState<boolean>();
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => setCopied(undefined), 3000);
+    return () => clearTimeout(timer);
+  }, [copied]);
+  const copy = async () => place.current && setCopied(await copyText(UPDATE_URL, place.current));
+  return (
+    <PanelSection title={`更新（当前 v${version}）`}>
+      <PanelSectionRow>
+        <div ref={place}>
+          <ButtonItem layout="below" onClick={copy}
+            description={copied === false ? `没能复制，请手动输入：${UPDATE_URL}` : "到 Decky 设置的 Developer 页面，粘贴到从 URL 安装"}>
+            {copied ? "已复制" : "复制更新地址"}
+          </ButtonItem>
+        </div>
+      </PanelSectionRow>
+    </PanelSection>
+  );
+};
 
 const Panel: FC = () => {
   const { settings, auto, lastHint, seconds } = useGuide();
@@ -119,6 +146,8 @@ const Panel: FC = () => {
         <ButtonItem layout="below" onClick={guide.demo}>测试图层</ButtonItem>
       </PanelSectionRow>
     </PanelSection>
+
+    <Update />
   </>;
 };
 
