@@ -1,5 +1,5 @@
 import * as DeckyUI from "@decky/ui";
-import { FC, useEffect, useMemo, useRef, useState } from "react";
+import { FC, useEffect, useRef, useState } from "react";
 import { Area, currentGame, guide, Mark, useGuide } from "./guide";
 
 // Steam's own hook that keeps its UI layer composited over the running game.
@@ -48,7 +48,7 @@ const inkAreas = (root: HTMLElement | null): Area[] => {
   });
 };
 
-// While Claude thinks: a walking crab and a word from nowhere, straight on the picture.
+// While Claude thinks: a busy crab and words from nowhere, straight on the picture.
 const ORANGE = "#ff8a5c";
 const WORDS = [
   "Blorptating", "Quibblifying", "Zorbulating", "Snorfluxing", "Glimmerfuzzing", "Wobbulating",
@@ -62,30 +62,67 @@ const RED = "#ff6b6b";
 // No box behind our words: a dark outline keeps them readable on any picture.
 const OUTLINE = { WebkitTextStroke: "4px rgba(20,12,8,.85)", paintOrder: "stroke fill" } as const;
 
-// Claude Code's crab, block by block: [column, row, width, height].
-const BODY = [[3, 0, 12, 8], [1, 4, 2, 2], [15, 4, 2, 2]];
-const EYES = [[5, 2, 1, 2], [12, 2, 1, 2]];
-const LEGS = [4, 6, 11, 13];
+// Claude Code's crab on a grid of 18 x 12, one flat colour. The eyes are holes the game shows through.
+// What it does while it works, one pose per POSE_MS. Blocks only jump from place to place, as in a
+// terminal, so each pose costs the game a single frame.
+const POSE_MS = 240;
+interface Pose { lift?: number; squat?: boolean; arms?: number; look?: number; blink?: boolean; foot?: number }
+const walk = (look: number): Pose[] => [0, 1, 0, 1].map((foot) => ({ look, foot }));
+const SQUAT: Pose = { squat: true, arms: 1 };
+const JUMP: Pose = { lift: 2, arms: -3 };
+const WORKING: Pose[] = [
+  ...walk(0), ...walk(-1), ...walk(1), { blink: true }, {}, SQUAT, JUMP, SQUAT, JUMP, SQUAT, {},
+];
+
+const crabPath = ({ lift = 0, squat, arms = 0, look = 0, blink, foot }: Pose) => {
+  const block = (x: number, y: number, width: number, height: number) => `M${x} ${y}h${width}v${height}h${-width}z`;
+  const top = 2 - lift + (squat ? 1 : 0);
+  return [
+    block(3, top, 12, 8),
+    ...[1, 15].map((x) => block(x, top + 4 + arms, 2, 2)),
+    ...[5, 12].map((x) => block(x + look, top + (blink ? 3 : 2), 1, blink ? 0.67 : 2)),
+    ...[4, 6, 11, 13].map((x, i) => block(x, top + 8, 1, squat || i % 2 === foot ? 1 : 2)),
+  ].join("");
+};
 
 const Crab: FC<{ color: string; mood: Mood }> = ({ color, mood }) => {
-  const awake = mood === "thinking"; // at rest it stands still, which costs no frames
   const [step, setStep] = useState(0);
   useEffect(() => {
-    if (!awake) return;
-    const timer = setInterval(() => setStep((n) => n + 1), 180);
+    setStep(0);
+    if (mood !== "thinking") return; // otherwise it stands still, which costs no frames
+    const timer = setInterval(() => setStep((n) => n + 1), POSE_MS);
     return () => clearInterval(timer);
-  }, [awake]);
-  const blinking = awake && step % 16 === 4;
-  const blocks = [...BODY, ...LEGS.map((x, i) => [x, 8, 1, mood === "thinking" && (step + i) % 2 ? 1 : 2])];
-  const draw = ([x, y, width, height]: number[]) => <rect key={`${x},${y}`} {...{ x, y, width, height }} />;
+  }, [mood]);
   return (
-    <svg width="54" height="36" viewBox="0 -1 18 12" shapeRendering="crispEdges"
+    <svg width="54" height="36" viewBox="0 0 18 12" shapeRendering="crispEdges"
       style={{ flexShrink: 0, opacity: mood === "resting" ? 0.4 : 0.7, transition: "opacity .3s" }}>
-      <g stroke="rgb(20,12,8)" strokeWidth="1.6">{blocks.map(draw)}</g>
-      <g fill={color}>{blocks.map(draw)}</g>
-      <g fill="#140c08">{(blinking ? EYES.map(([x, , w]) => [x, 3, w, 0.5]) : EYES).map(draw)}</g>
+      <path fill={color} fillRule="evenodd" d={crabPath(mood === "thinking" ? WORKING[step % WORKING.length] : {})} />
     </svg>
   );
+};
+
+// A made-up word pops out letter by letter, stays a moment, and makes way for the next one.
+const LETTER_MS = 90;
+const HOLD_MS = 2200;
+const Mutter: FC = () => {
+  const [word, setWord] = useState(() => Math.floor(Math.random() * WORDS.length));
+  const [shown, setShown] = useState(1);
+  const letters = `${WORDS[word]}…`;
+  const done = shown > letters.length; // one step more than letters: the last one has to land too
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      if (!done) return setShown(shown + 1);
+      setWord((word + 1 + Math.floor(Math.random() * (WORDS.length - 1))) % WORDS.length);
+      setShown(1);
+    }, done ? HOLD_MS : LETTER_MS);
+    return () => clearTimeout(timer);
+  }, [shown, word]);
+  // Letters still to come already take their place, so that nothing shifts while it grows.
+  return <div style={{ whiteSpace: "nowrap" }}>{Array.from(letters, (letter, i) => (
+    <span key={i} style={{
+      position: "relative", top: i === shown - 1 ? -4 : 0, visibility: i < shown ? "visible" : "hidden",
+    }}>{letter}</span>
+  ))}</div>;
 };
 
 /** The hint slides by once, right to left. Words still being written join at the end. */
@@ -135,7 +172,7 @@ const Mascot: FC<{ place: string; mood: Mood; text: string }> = ({ place, mood, 
       color: mood === "failed" ? "#fff" : ORANGE, fontSize: 22, fontWeight: 600, lineHeight: "30px", ...OUTLINE,
     }}>
       <Crab color={mood === "failed" ? RED : CLAUDE} mood={mood} />
-      {text && <div>{text}</div>}
+      {mood === "thinking" ? <Mutter /> : text && <div>{text}</div>}
     </div>
   );
 };
@@ -188,11 +225,9 @@ export const Overlay: FC = () => {
     guide.inkAreas = () => inkAreas(root.current);
     return () => { guide.inkAreas = () => []; };
   }, []);
-  const word = useMemo(() => `${WORDS[Math.floor(Math.random() * WORDS.length)]}…`, [run]);
   const atRest = inGame && !!settings?.crab_idle;
   const busy = phase === "thinking" || phase === "showing" || phase === "error";
   const mood: Mood = phase === "thinking" ? phase : phase === "error" ? "failed" : "resting";
-  const says = phase === "thinking" ? word : phase === "error" ? hint : "";
   const caption = hint && !hintRead && (phase === "thinking" || phase === "showing");
   // gamescope only takes a screenshot when a new frame arrives, and a still menu never sends
   // any. One faint blinking pixel does.
@@ -204,7 +239,7 @@ export const Overlay: FC = () => {
       <KeepComposited />
       {tick && <Tick />}
       {marks.map((mark, i) => <Shape key={i} mark={mark} />)}
-      <Mascot place={settings?.crab ?? "top-center"} mood={mood} text={says} />
+      <Mascot place={settings?.crab ?? "top-center"} mood={mood} text={phase === "error" ? hint : ""} />
       {caption && <Caption key={run} text={hint} />}
     </div>
   );
