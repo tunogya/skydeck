@@ -31,16 +31,14 @@ Skydeck 是一个 [Decky Loader](https://decky.xyz) 插件。它不针对某个�
 
 ## 安装
 
-目前没有现成的安装包，需要自己打包（Node.js 和 Python 3）：
+1. 在 Decky 设置的 General（通用）页面打开 Developer mode（开发者模式）。
+2. 在 Developer（开发者）页面找到从 URL 安装插件的选项，填入：
 
-```bash
-git clone https://github.com/tunogya/skydeck
-cd skydeck
-npm ci --legacy-peer-deps
-./package.sh
-```
+   ```
+   https://github.com/tunogya/skydeck/releases/latest/download/skydeck.zip
+   ```
 
-把生成的 `out/skydeck.zip` 放到 Deck 上，然后在 Decky 设置的 Developer（开发者）页面选择 **Install plugin from ZIP file**。
+这个地址总是指向最新版。也可以在 [Releases](https://github.com/tunogya/skydeck/releases) 下载 `skydeck.zip`，放到 Deck 上，再选择 **Install plugin from ZIP file**。更新时重复同样的步骤。
 
 ## 怎么用
 
@@ -70,6 +68,7 @@ npm ci --legacy-peer-deps
 ## 开发
 
 ```bash
+npm ci --legacy-peer-deps
 npm test          # 单元测试；LIVE=1 npm test 会真正调用 Claude
 ./package.sh      # 构建并打包到 out/
 ```
@@ -80,6 +79,16 @@ npm test          # 单元测试；LIVE=1 npm test 会真正调用 Claude
 - `src/index.tsx`：快捷菜单
 
 欢迎提 issue 和 PR。改进请保持通用，不做针对单个游戏的专用模式。
+
+### 版本号和发布
+
+版本号写在 `package.json`，格式是 `主.次.修订`，对应的标签是 `v0.2.0` 这种形式：
+
+- **修订号**（0.2.0 → 0.2.1）：只修问题或微调，用法不变。
+- **次版本号**（0.2.1 → 0.3.0）：有新功能，或者用法、外观有明显变化。
+- **主版本号**：日常使用稳定后升到 1.0.0；之后只在旧设置或旧用法不再兼容时增加。
+
+要发布时，在 PR 里运行 `npm version minor --no-git-tag-version`（或 `patch`、`major`）。合并到 `main` 后，GitHub Actions 会测试、打包、打标签并发布 Release。版本号没变的合并不会发布。已发布的版本不替换，有问题就发下一个修订号。
 
 ## 许可和致谢
 
