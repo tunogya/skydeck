@@ -111,6 +111,14 @@ MARKS_PROMPT = adapt(
     (rule("hint:"), rule("hint:").rstrip("\n") + " The player has switched captions off and sees hint only when there are no marks or when they asked a question, so whenever something on the screen can be marked, mark it.\n"),
     (rule("label:"), '- label: what to do with the marked thing, since no sentence explains it: at most 6 characters in Chinese or Japanese, or 3 short words in other languages. "" when the mark and its number already make that clear.\n'))
 PROMPTS = {"main": SYSTEM_PROMPT, "words": WORDS_PROMPT, "marks": MARKS_PROMPT, "second": SECOND_PROMPT}  # by role
+# Gemini is trained to give places in this form (https://ai.google.dev/gemini-api/docs/image-understanding).
+# It also finds them better in a square picture, see squared(): on a game screen with 16 things to mark, the boxes
+# overlapped 0.82 instead of 0.62, and the worst centre was off by 10 pixels instead of 35 (2027-01-01, gemini-helium).
+GEMINI_PROMPTS = {role: adapt(
+    PROMPTS[role],
+    ('"x1": int, "y1": int, "x2": int, "y2": int', '"box_2d": [int, int, int, int]'),
+    ("Coordinates are absolute pixels in the screenshot, origin top left. (x1,y1)-(x2,y2) is the bounding box of the thing.",
+     "box_2d is the bounding box of the thing as [ymin, xmin, ymax, xmax], normalized to 0-1000.")) for role in ("main", "marks")}
 
 
 def clean_env():
@@ -294,6 +302,14 @@ async def capture():
         return (jpeg, *jpeg_size(jpeg), thumb)
 
 
+async def squared(jpeg):
+    """The screenshot in the middle of a black square."""
+    with tempfile.NamedTemporaryFile(dir=scratch_dir("shot"), suffix=".jpg") as f:
+        f.write(jpeg)
+        f.flush()
+        return await ffmpeg(f.name, "-vf", "pad='max(iw,ih)':'max(iw,ih)':-1:-1", "-q:v", "3", "-f", "mjpeg")
+
+
 async def glance():
     """Just the thumbnail, in grey; None when the screen has not drawn anything new."""
     async with screenshot(1.5) as path:
@@ -323,9 +339,13 @@ def difference(old, new, covered=()):
 
 
 def clean_mark(m, width, height):
-    """One mark with pixels turned into 0..1 fractions of the screen, or None if it is unusable."""
+    """One mark with pixels, or the box of a Gemini model, turned into 0..1 fractions of the screen, or None if it is unusable."""
     try:
         kind = m["type"]
+        if "box_2d" in m:  # thousandths of the square
+            y1, x1, y2, x2 = (float(v) / 1000 - .5 for v in m["box_2d"])
+            side = max(width, height)
+            m = {**m, "x1": x1 * side + width / 2, "x2": x2 * side + width / 2, "y1": y1 * side + height / 2, "y2": y2 * side + height / 2}
         x1, x2 = (min(max(float(m[k]) / width, 0), 1) for k in ("x1", "x2"))
         y1, y2 = (min(max(float(m[k]) / height, 0), 1) for k in ("y1", "y2"))
     except (KeyError, TypeError, ValueError):
@@ -746,6 +766,8 @@ class AntigravityWorker:
         self.key = ("antigravity", model, effort, context, role)
         self.left = {}
         self.left_at = -math.inf
+        # without a choice agy takes a Gemini model; it also offers some of other makers
+        self.square = role in GEMINI_PROMPTS and (not model or model.startswith("gemini"))
         self.model_used = model
         self.role = role
         self.model = model
@@ -790,7 +812,7 @@ class AntigravityWorker:
         for name in ("empty", "gemini/config/agents", "gemini/antigravity-cli"):
             os.makedirs(os.path.join(self.folder, name))
         with open(os.path.join(self.folder, "gemini/config/agents/skydeck.md"), "w") as f:
-            f.write(AGY_AGENT + PROMPTS[self.role])
+            f.write(AGY_AGENT + (GEMINI_PROMPTS if self.square else PROMPTS)[self.role])
         with open(os.path.join(self.folder, "gemini/antigravity-cli/settings.json"), "w") as f:
             json.dump(AGY_SETTINGS, f)
         for name in AGY_SIGN_IN:
@@ -898,6 +920,10 @@ class AntigravityWorker:
     async def ask(self, jpeg, text, on_text):
         """Return the full answer, or None if interrupt() was called. on_text gets the answer so far."""
         self.used, self.interrupted = True, False
+        if self.square:
+            jpeg = await squared(jpeg)
+            if self.interrupted:  # meanwhile; there is nothing yet that agy could cancel
+                return None
         request = await self._request("session/prompt", sessionId=self.session, prompt=[
             {"type": "image", "data": base64.b64encode(jpeg).decode(), "mimeType": "image/jpeg"},
             {"type": "text", "text": text}])
@@ -1308,7 +1334,8 @@ class Plugin:
                 self.asking = await self._get_worker(game)
                 if self.cancelled:
                     return None
-                return await self.asking.ask(jpeg, self._question(game, question, width, height, steam_lang), on_text)
+                seen = (max(width, height),) * 2 if getattr(self.asking, "square", False) else (width, height)
+                return await self.asking.ask(jpeg, self._question(game, question, *seen, steam_lang), on_text)
             name = COACHES[self.settings["coach"]]
             text = await asyncio.wait_for(ask(), ASK_TIMEOUT)
             if text is None:
