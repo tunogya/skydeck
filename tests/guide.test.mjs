@@ -48,13 +48,16 @@ function setup(t, overrides = {}) {
   return { router, guide, requests, cancelled, events, noted, talked };
 }
 
-test("a press cancels and the next one waits for the backend without losing the request", async t => {
+test("a press leaves an analysis alone; after a cancel the next one waits for the backend", async t => {
   const { guide, requests, cancelled, events } = setup(t);
   events.button();
   await nextTurn();
   const first = requests[0];
   events.captured(false, {}, ["codex"], first.run);
   t.mock.timers.tick(1000); events.button();
+  await nextTurn();
+  assert.deepEqual([guide.state.phase, requests.length, cancelled.length], ["thinking", 1, 0]);
+  guide.dismiss();
   t.mock.timers.tick(1000); events.button();
   await nextTurn();
   assert.deepEqual(cancelled, [first.run]);
@@ -76,7 +79,7 @@ test("a press cancels and the next one waits for the backend without losing the 
 test("a cancel before dispatch sends no screenshot", async t => {
   const { guide, requests, events } = setup(t);
   const task = guide.ask();
-  events.button();
+  guide.dismiss();
   await task;
   assert.equal(requests.length, 0);
   assert.equal(guide.state.phase, "idle");
@@ -194,7 +197,7 @@ test("the replies of every AI go to the Steam notes, unless switched off or dism
   await nextTurn();
   events.captured(false, {}, ["codex"], requests[1].run);
   events.second(requests[1].run, "codex", "en", "seen", true, "");
-  events.button();
+  guide.dismiss();
   requests[1].resolve({ hint: "late" });
   await dismissed;
   guide.state.settings.steam_notes = false;
@@ -317,7 +320,7 @@ test("a Steam note lasts as long as its title, and the player may rename it", as
   assert.equal(again.notes().length, 4);
 });
 
-test("one press asks or ends, two quick ones ask why", async t => {
+test("one press asks or clears the marks, two quick ones ask why", async t => {
   const { guide, requests, cancelled, events } = setup(t);
   const press = async (...gaps) => {
     for (const gap of gaps) { t.mock.timers.tick(gap); events.button(); }
@@ -335,13 +338,12 @@ test("one press asks or ends, two quick ones ask why", async t => {
   t.mock.timers.tick(400);
   await nextTurn();
   assert.deepEqual([requests.length, requests[1]?.question], [2, ""]);
-  await press(1000, 200); // ends the analysis, and only that
-  assert.equal(cancelled.length, 1);
-  requests[1].resolve({ cancelled: true });
-  await nextTurn();
+  await press(1000, 200); // nothing ends the analysis
   t.mock.timers.tick(1000);
   await nextTurn();
-  assert.equal(requests.length, 2);
+  assert.deepEqual([requests.length, cancelled.length], [2, 0]);
+  requests[1].resolve({ hint: "attack" });
+  await nextTurn();
   await press(1000, 200);
   t.mock.timers.tick(1000);
   await nextTurn();
@@ -576,7 +578,9 @@ test("no press takes a caption away, and with nothing but captions on the screen
   assert.equal(requests.length, 2);
   events.captured(false, {}, [], requests[1].run);
   events.partial(requests[1].run, "", "two", []);
-  await press(); // cancelled
+  await press(); // changes nothing
+  assert.equal(guide.state.hint, "two");
+  guide.dismiss();
   assert.deepEqual([guide.state.phase, ...passing()], ["idle", "one", "two"]);
   requests[1].resolve({ cancelled: true });
   await nextTurn();

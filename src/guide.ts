@@ -313,7 +313,7 @@ export class Guide {
     if (phase === "showing" && hintRead && !marks.length && !this.talking() && !this.pinned()) this.dismiss();
   }
 
-  /** One press asks, or ends what is going on. Two quick ones ask on about the last hint. */
+  /** One press asks, or clears the marks. While the coach works on an answer it does nothing. Two quick ones ask on about the last hint. */
   private onButton = () => {
     const now = Date.now();
     const twice = now - this.lastPress < TWICE_MS;
@@ -321,13 +321,15 @@ export class Guide {
     if (twice) {
       clearTimeout(this.pressTimer);
       if (this.canAskOn) this.ask(followUps(this.state)[0]);
-      return; // otherwise it is part of the first press, which has just asked or cancelled
+      return; // otherwise it is part of the first press, which has done its work
     }
-    // Not while an answer is being written: the last hint is not the one the player is waiting for.
-    this.canAskOn = this.asking !== "manual" && !!this.state.lastHint && now - this.answeredAt < ASK_ON_MS;
+    const working = this.asking === "manual" || this.state.phase === "thinking";
+    // The last hint is not the one the player is waiting for.
+    this.canAskOn = !working && !!this.state.lastHint && now - this.answeredAt < ASK_ON_MS;
+    if (working) return;
     // Captions go by themselves, so with nothing else on the screen there is nothing to end.
     const onlyWords = this.state.phase === "showing" && !this.state.marks.length && !this.pinned();
-    const busy = this.asking === "manual" || (this.state.phase !== "idle" && !onlyWords);
+    const busy = !this.asking && this.state.phase !== "idle" && !onlyWords;
     if (busy || onlyWords || this.asking) this.dismiss(); // automatic guidance may be asking without showing it
     if (busy) return;
     if (this.canAskOn) this.pressTimer = setTimeout(() => this.ask(), TWICE_MS); // a second press may follow
