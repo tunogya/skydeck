@@ -45,14 +45,14 @@ function setup(t, overrides = {}) {
   return { router, guide, requests, cancelled, events, noted };
 }
 
-test("tap cancels and a new hold waits for the backend without losing the request", async t => {
+test("a press cancels and the next one waits for the backend without losing the request", async t => {
   const { guide, requests, cancelled, events } = setup(t);
-  events.button("hold");
+  events.button();
   await nextTurn();
   const first = requests[0];
   events.captured(false, {}, ["codex"], first.run);
-  events.button("tap");
-  events.button("hold");
+  t.mock.timers.tick(1000); events.button();
+  t.mock.timers.tick(1000); events.button();
   await nextTurn();
   assert.deepEqual(cancelled, [first.run]);
   assert.equal(requests.length, 1);
@@ -70,10 +70,10 @@ test("tap cancels and a new hold waits for the backend without losing the reques
   assert.equal(guide.state.hint, "fresh");
 });
 
-test("tap before dispatch sends no screenshot", async t => {
+test("a cancel before dispatch sends no screenshot", async t => {
   const { guide, requests, events } = setup(t);
   const task = guide.ask();
-  events.button("tap");
+  events.button();
   await task;
   assert.equal(requests.length, 0);
   assert.equal(guide.state.phase, "idle");
@@ -191,7 +191,7 @@ test("the replies of every AI go to the Steam notes, unless switched off or dism
   await nextTurn();
   events.captured(false, {}, ["codex"], requests[1].run);
   events.second(requests[1].run, "codex", "en", "seen", true, "");
-  events.button("tap");
+  events.button();
   requests[1].resolve({ hint: "late" });
   await dismissed;
   guide.state.settings.steam_notes = false;
@@ -314,27 +314,69 @@ test("a Steam note lasts as long as its title, and the player may rename it", as
   assert.equal(again.notes().length, 4);
 });
 
-test("two quick taps ask why, but not after a cancelled analysis or a long time", async t => {
-  const { guide, requests, events } = setup(t);
-  const taps = async (...gaps) => {
-    for (const gap of gaps) { t.mock.timers.tick(gap); events.button("tap"); }
-    t.mock.timers.tick(200);
+test("one press asks or ends, two quick ones ask why", async t => {
+  const { guide, requests, cancelled, events } = setup(t);
+  const press = async (...gaps) => {
+    for (const gap of gaps) { t.mock.timers.tick(gap); events.button(); }
     await nextTurn();
   };
-  await taps(1000, 200);
-  assert.equal(requests.length, 0); // nothing to ask about yet
-  events.button("hold");
-  await nextTurn();
+  await press(1000, 200); // nothing to ask about yet: the second belongs to the first
+  assert.equal(requests.length, 1);
+  assert.equal(cancelled.length, 0);
   requests[0].resolve({ hint: "defend" });
   await nextTurn();
-  await taps(1000, 900);
-  assert.equal(requests.length, 1); // too slow
-  await taps(1000, 200);
-  assert.equal(requests[1].question, "/why");
-  await taps(1000, 200); // the first one stops that analysis
-  assert.equal(requests.length, 2);
+  await press(1000); // ends
+  assert.equal(guide.state.phase, "idle");
+  await press(1000); // may still become two
+  assert.equal(requests.length, 1);
+  t.mock.timers.tick(400);
+  await nextTurn();
+  assert.deepEqual([requests.length, requests[1]?.question], [2, ""]);
+  await press(1000, 200); // ends the analysis, and only that
+  assert.equal(cancelled.length, 1);
   requests[1].resolve({ cancelled: true });
   await nextTurn();
-  await taps(11 * 60_000, 200);
+  t.mock.timers.tick(1000);
+  await nextTurn();
   assert.equal(requests.length, 2);
+  await press(1000, 200);
+  t.mock.timers.tick(1000);
+  await nextTurn();
+  assert.deepEqual([requests.length, requests[2]?.question], [3, "/why"]);
+  requests[2].resolve({ hint: "it hits hard" });
+  await nextTurn();
+  await press(1000);
+  await press(11 * 60_000); // too long ago to ask on, so there is no need to wait
+  assert.deepEqual([requests.length, requests[3].question], [4, ""]);
+});
+
+test("a press while automatic guidance asks unseen asks right away", async t => {
+  const { guide, requests, cancelled, events } = setup(t);
+  guide.setAuto(true);
+  t.mock.timers.tick(3000);
+  await nextTurn();
+  events.captured(true, {}, [], requests[0].run);
+  events.button();
+  requests[0].resolve({ cancelled: true });
+  await nextTurn();
+  assert.deepEqual(cancelled, [requests[0].run]);
+  assert.equal(requests[1].auto, false);
+});
+
+test("two presses give away a bit more until the answer is out, then ask why", async t => {
+  const { guide, requests, events } = setup(t, { get_settings: async () => ({ captions: false, depth: "nudge" }) });
+  await nextTurn();
+  const ids = [];
+  events.button();
+  for (const depth of ["nudge", "point", "answer"]) {
+    await nextTurn();
+    requests.at(-1).resolve({ hint: depth, depth });
+    await nextTurn();
+    assert.equal(guide.state.words, true); // a nudge is words, also with the captions off
+    t.mock.timers.tick(1000); events.button();
+    t.mock.timers.tick(200); events.button();
+    await nextTurn();
+    ids.push(requests.at(-1).question);
+  }
+  assert.deepEqual(ids, ["/more", "/more", "/why"]);
 });
