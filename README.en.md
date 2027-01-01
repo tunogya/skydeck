@@ -82,7 +82,7 @@ Words and annotations pick colours that stand out from the picture behind them.
 - **No spoilers**: set the hint depth to a light nudge or to pointing only, and work it out yourself first. To hear more, hold the button and say “just tell me the answer”.
 - **The language of the game**: comments, labels and notes are in the language on the game's screen. A picture without text keeps the language used so far in this game, or else that of Steam. A question of yours is answered in the language you ask in. You can also fix one language in the settings. The menu and error messages are in Simplified Chinese only for now.
 - **Several AIs commenting together**: asks Claude and Codex at once. Each has a line of its own, and only the coach adds annotations. With Codex as the coach, it alone answers what you say aloud, because Claude can't hear recordings.
-- **Automatic guidance**: looks again when the picture has changed and settled, which suits turn-based games. You switch it on in the quick access menu each time; it goes off when you quit or switch games. The longer the picture stands still, the less often the Deck checks it: from every 2 seconds down to every 15.
+- **Standing requests (帮我盯着)**: hold the button and say "when I pick a card, help me choose" or "remind me to save money in shops". It keeps watching without a word, a small eye above its icon, and speaks up only when that moment comes. Say "stop watching", quit or switch games to end it. Without Codex, type the request in the quick access menu. It looks only when the picture has changed a lot and settled, so it can't watch for small or fast things such as your health or an enemy's attack
 - **Game memory**: the coach writes down things like your deck, gear and quest for later answers. Clear it when you start a new run or it got something wrong.
 - **Own settings for each game**: another coach, hint depth or display for different games.
 
@@ -101,7 +101,7 @@ All of them are in Skydeck's quick access menu. The menu is in Chinese, so each 
 | Hint depth (提示深度) | Full answer (直接给答案) | A light nudge (轻微提示) says what to think about and adds no annotations; pointing only (只标注关键位置) shows where to look. Neither says what to do |
 | Annotations (标注) | On | Point out what matters, for 10 seconds at most. Without them, the comment says everything in words |
 | Comments (弹幕) | On | Without comments you only get annotations, except when there is nothing to annotate, or you asked by talking or typing. Annotations or comments: one always stays on |
-| Pinned comments (固定弹幕) | Off | Comments stand still near the top until you ask again, or two minutes have passed. In automatic guidance they also close when the picture changes |
+| Pinned comments (固定弹幕) | Off | Comments stand still near the top until you ask again, or two minutes have passed. While it watches for you they also close when the picture changes |
 | Several AIs commenting together (多个 AI 一起发弹幕) | Off | Uses the allowance of each. Shown only when both AIs are ready and comments are on |
 
 ### This game (这个游戏)
@@ -122,8 +122,8 @@ Shown while a game is running.
 | Button (快捷键) | R5 | Or L4, L5, R4, or off (关闭) |
 | Agent's place (Agent 的位置) | Top centre | Where the icon sits: also the middle left and the four corners |
 | Always show the agent (一直显示 Agent) | On | When off, the icon appears only while working |
-| Automatic interval (自动指导间隔) | 30 s | The least time between two automatic looks, 10 to 120 s |
-| Automatic questions per hour (每小时自动提问上限) | No limit (不限) | Or 10, 20, 30 or 60, all games together. You can still ask by hand |
+| Watching interval (盯画面的间隔) | 10 s | The least time between two looks while it watches for you, 10 to 120 s. Shorter is more timely and uses more of the plan |
+| Looks per hour (每小时看画面上限) | No limit (不限) | Or 10, 20, 30 or 60, all games together. You can still ask by hand |
 
 ## Privacy and usage
 
@@ -145,7 +145,7 @@ What these companies do with what they receive depends on their terms and the se
 **Your allowance**
 
 - Every question uses the allowance of the account you chose. Talking also uses that of Codex.
-- Automatic guidance keeps using it. It compares pictures on the Deck first and does not ask about one that is unchanged, empty or answered in the last three minutes. With 10% or less of the coach's plan left it pauses, to keep the rest for your own questions.
+- Watching for you keeps using it, also each time it finds that the moment has not come. It compares pictures on the Deck first and does not ask about one that is unchanged, empty or answered in the last three minutes. With 10% or less of the coach's plan left it pauses, to keep the rest for your own questions.
 
 The AIs can only look, listen and answer. They cannot run commands or read or write files.
 
