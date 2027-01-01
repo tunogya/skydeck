@@ -241,11 +241,54 @@ class Unit(unittest.TestCase):
             p = main.Plugin(); await p._main(); p.asked_thumb = p.prev_thumb = dark
             real, main.glance = main.glance, glance
             try:
-                return [tuple((await p.look([])).values()) for _ in range(4)]
+                return [tuple((await p.look([])).values())[:2] for _ in range(4)]
             finally:
                 main.glance = real
                 await p._unload()
         self.assertEqual(asyncio.run(go()), [(False, True), (True, False), (True, True), (False, True)])
+
+    def test_what_is_not_worth_asking(self):
+        """Empty screens and pictures answered a moment ago are skipped; an endless animation is not a change."""
+        w, h = main.THUMB_W, main.THUMB_H
+        def picture(seed, rows=()):  # rows: these are different
+            return bytes((x * 7 + y * 13 + seed * (90 if not rows or y in rows else 0)) % 250 for y in range(h) for x in range(w))
+        a, b, next_turn, dark = picture(0), picture(1), picture(1, range(4)), bytes(w * h)
+        self.assertTrue(main.is_blank(dark)); self.assertFalse(main.is_blank(a))
+
+        async def go():
+            p = main.Plugin(); await p._main()
+            real, real_time = main.glance, main.time.monotonic
+            clock = 1000.0
+            async def look(shot, later=2):
+                nonlocal clock
+                clock += later
+                async def glance(): return shot
+                main.glance = glance
+                got = await p.look([])
+                return got["changed"], got["settled"], got["skip"]
+            main.time.monotonic = lambda: clock
+            try:
+                p.asked_thumb = p.prev_thumb = b
+                p.seen.extend([[clock, a], [clock, b]])
+                self.assertEqual([await look(a), await look(a)], [(True, False, False), (True, True, True)])
+                await look(next_turn)
+                self.assertEqual(await look(next_turn), (True, True, False))  # much like a, but not the same
+                await look(dark)
+                self.assertEqual(await look(dark), (True, True, True))
+                await look(a, 200)
+                self.assertEqual(await look(a), (True, True, False))  # too long ago
+                # a third of the screen never stands still, the rest is the picture that was asked about
+                p.asked_thumb = p.prev_thumb = a; p.moves = None
+                moving = [await look(picture(n % 2, range(13))) for n in range(1, 12)]
+                self.assertEqual((moving[0][:2], moving[-1][:2]), ((True, False), (False, True)))
+                # when everything moves, it is the game
+                p.moves = None
+                moving = [await look(picture(n % 2)) for n in range(12)]
+                self.assertEqual(moving[-1][1], False)
+            finally:
+                main.glance, main.time.monotonic = real, real_time
+                await p._unload()
+        asyncio.run(go())
 
     def test_conversation(self):
         """Against a fake Claude: streaming, notes, no old screenshots, cancelling."""
@@ -728,7 +771,7 @@ class Unit(unittest.TestCase):
     def test_settings(self):
         async def go():
             p = main.Plugin(); p.settings = dict(main.DEFAULTS)
-            await p.set_setting("model", "evil"); await p.set_setting("effort", "evil"); await p.set_setting("x", 1); await p.set_setting("coach", "evil"); await p.set_setting("interval", 20)
+            await p.set_setting("model", "evil"); await p.set_setting("effort", "evil"); await p.set_setting("x", 1); await p.set_setting("auto_limit", 7); await p.set_setting("coach", "evil"); await p.set_setting("interval", 20)
             return p._load()
         got = asyncio.run(go())
         self.assertEqual((got["interval"], got["model"], got["effort"], got["coach"], "x" in got), (20, main.MODELS[0], "low", "claude", False))

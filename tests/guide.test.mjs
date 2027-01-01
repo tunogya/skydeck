@@ -400,3 +400,56 @@ test("a game's own settings hold for that game alone", async t => {
   assert.deepEqual(saved, [["own", false, "Game"]]);
   assert.equal(guide.state.settings.coach, "claude");
 });
+
+/** Lets time pass in steps of a second, as the real timers would. */
+const pass = async (t, seconds) => {
+  for (let i = 0; i < seconds; i++) { t.mock.timers.tick(1000); await nextTurn(); }
+};
+
+test("automatic guidance looks no more often than is of use", async t => {
+  let looks = 0, now = { changed: false, settled: true };
+  const { guide, requests } = setup(t, { look: async () => { looks++; return now; } });
+  guide.setAuto(true);
+  await pass(t, 60);
+  assert.ok(looks >= 10 && looks <= 16, `${looks} looks at a still picture in a minute`);
+  now = { changed: true, settled: true, skip: true };
+  await pass(t, 20);
+  assert.equal(requests.length, 0);
+  now = { changed: true, settled: true };
+  await pass(t, 8);
+  assert.equal(requests.length, 1);
+  guide.dismiss();
+  requests[0].resolve({ cancelled: true });
+  await nextTurn();
+  looks = 0;
+  await pass(t, 12); // it may not ask again yet
+  assert.equal(looks, 0);
+});
+
+test("automatic guidance pauses at the hourly limit and when the plan runs low", async t => {
+  const { guide, requests, events } = setup(t, { get_settings: async () => ({ captions: true, coach: "claude", interval: 10, auto_limit: 2 }) });
+  const answer = async () => { requests.at(-1).resolve({ hint: "x" }); await nextTurn(); guide.dismiss(); };
+  await nextTurn();
+  guide.setAuto(true);
+  await pass(t, 4);
+  await answer();
+  await pass(t, 14);
+  assert.equal(requests.length, 2);
+  await answer();
+  await pass(t, 60);
+  assert.deepEqual([requests.length, guide.state.paused.why], [2, "limit"]);
+  const manual = guide.ask(); // the player still can
+  await nextTurn();
+  await answer(); await manual;
+  assert.equal(requests.length, 3);
+  t.mock.timers.tick(3600_000);
+  await pass(t, 14);
+  assert.deepEqual([requests.length, guide.state.paused], [4, undefined]);
+  const soon = Date.now() / 1000 + 100;
+  events.left("claude", [[9, soon], [80, null]]);
+  await answer();
+  await pass(t, 60);
+  assert.deepEqual([requests.length, guide.state.paused.why, guide.state.paused.until], [4, "plan", soon * 1000]);
+  await pass(t, 50);
+  assert.equal(requests.length, 5);
+});

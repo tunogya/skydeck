@@ -1,6 +1,7 @@
 """Skydeck backend: grab the screen, ask the coach (Claude, Codex or Antigravity), return things to draw."""
 import asyncio
 import base64
+import collections
 import contextlib
 import datetime
 import json
@@ -21,6 +22,13 @@ CANCEL_GRACE = 2  # give the CLI time to acknowledge an interrupt before discard
 THUMB_W, THUMB_H = 64, 40
 CELL_CHANGED = 24  # brightness steps (of 255) before a thumbnail cell counts as different
 CHANGED, SETTLED = 0.08, 0.04  # share of the screen; small idle animations stay below these
+# A picture the coach has lately answered is not worth asking about again. This is stricter than CHANGED, because
+# the next turn of a game can look much like the last.
+SEEN, SEEN_KEEP = 0.02, 180  # share of the screen; seconds since it was last on the screen
+BLANK, BLANK_SHADE = 0.985, 10  # a black screen or a loading one: this share of it has one shade, give or take this much
+# Cells that changed in RESTLESS of the last 8 looks, no more than LOOK_GAP seconds apart, are an animation that never ends.
+RESTLESS, RESTLESS_MAX, LOOK_GAP = 7, 0.4, 4  # with more than this share of the screen moving, it is the game itself
+AUTO_LIMITS = (0, 10, 20, 30, 60)
 TITLE_MAX = 80
 SCENE_MAX = 60
 SCENE_KEEP = 1800  # seconds without a question, after which a new scene begins in any case
@@ -41,6 +49,7 @@ DEFAULTS = {
     "effort": "low",
     "hotkey": "R5",
     "interval": 30,
+    "auto_limit": 0,  # automatic questions in an hour; 0: as many as come up
     "crab": "top-center",
     "crab_idle": True,
     "marks": True,  # circles, boxes and numbers
@@ -351,11 +360,16 @@ def png_complete(path):
         return False
 
 
-def difference(old, new, covered=()):
-    """Share (0..1) of the screen that looks different. Our own drawing, `covered`, does not count."""
+def is_blank(thumb):
+    middle = sorted(thumb)[len(thumb) // 2]
+    return sum(abs(cell - middle) <= BLANK_SHADE for cell in thumb) >= BLANK * len(thumb)
+
+
+def difference(old, new, covered=(), restless=()):
+    """Share (0..1) of the screen that looks different. Our own drawing, `covered`, does not count, nor do `restless` cells."""
     if not old or len(old) != len(new):
         return 1.0
-    hidden = set()
+    hidden = set(restless)
     for x1, y1, x2, y2 in covered:
         for y in range(max(int(y1 * THUMB_H) - 1, 0), min(int(y2 * THUMB_H) + 2, THUMB_H)):
             hidden.update(range(y * THUMB_W + max(int(x1 * THUMB_W) - 1, 0),
@@ -1121,6 +1135,8 @@ class Plugin:
         self.run_id = 0
         self.asked_thumb = self.prev_thumb = None
         self.prev_covered = []
+        self.seen = collections.deque(maxlen=8)  # pictures the coach has answered: [when last on the screen, thumbnail]
+        self.moves, self.looked_at = None, 0  # by cell, one bit for each of the last looks: whether it had changed
         self.look_logged = False
         self.notes = self._load_notes()
         self.notes_epoch = 0
@@ -1189,6 +1205,8 @@ class Plugin:
             return await self._save({**self.settings, "games": games}, True)
         if key not in DEFAULTS or key == "games" or (key == "model" and value not in MODELS) or (key == "effort" and value not in EFFORTS) or (key == "depth" and value not in DEPTHS) or (
                 key == "coach" and value not in COACHES) or (key in ("codex_model", "antigravity_model") and not isinstance(value, str)):
+            return self.settings
+        if key == "auto_limit" and value not in AUTO_LIMITS:
             return self.settings
         if key == "language" and value != clean_lang(value):
             return self.settings
@@ -1306,7 +1324,8 @@ class Plugin:
         return {}
 
     async def stop_worker(self):
-        self.asked_thumb = self.prev_thumb = None
+        self.asked_thumb = self.prev_thumb = self.moves = None
+        self.seen.clear()
         if not self.busy:
             await self._drop_worker()
         for coach in COACHES:
@@ -1316,7 +1335,8 @@ class Plugin:
     async def look(self, covered):
         """Compare the screen with the last one the coach saw, without asking anyone.
 
-        changed: it is a different picture. settled: it has stopped moving since the previous look."""
+        changed: it is a different picture. settled: it has stopped moving since the previous look.
+        skip: even so there is no use in asking about it, since it is empty or was answered a moment ago."""
         started = time.monotonic()
         try:
             thumb = await glance()
@@ -1329,11 +1349,31 @@ class Plugin:
             self.look_logged = True
             decky.logger.info("one look takes %.2f s", time.monotonic() - started)
         if thumb is None:
-            return {"changed": self.asked_thumb is None, "settled": True}
-        changed = difference(self.asked_thumb, thumb, covered) >= CHANGED
-        settled = difference(self.prev_thumb, thumb, covered + self.prev_covered) < SETTLED
+            return {"changed": self.asked_thumb is None, "settled": True, "skip": False}
+        restless = self._restless(thumb)
+        changed = difference(self.asked_thumb, thumb, covered, restless) >= CHANGED
+        settled = difference(self.prev_thumb, thumb, covered + self.prev_covered, restless) < SETTLED
         self.prev_thumb, self.prev_covered = thumb, covered
-        return {"changed": changed, "settled": settled}
+        skip = changed and settled and (is_blank(thumb) or self._was_seen(thumb, covered, restless))
+        return {"changed": changed, "settled": settled, "skip": skip}
+
+    def _restless(self, thumb):
+        now = time.monotonic()
+        near, self.looked_at = now - self.looked_at <= LOOK_GAP, now
+        if not self.moves:
+            self.moves = [0] * len(thumb)
+        if near and self.prev_thumb:
+            self.moves = [(m << 1 | (abs(a - b) >= CELL_CHANGED)) & 0xFF for m, a, b in zip(self.moves, self.prev_thumb, thumb)]
+        cells = [i for i, m in enumerate(self.moves) if m and m.bit_count() >= RESTLESS]
+        return cells if len(cells) <= RESTLESS_MAX * len(thumb) else ()
+
+    def _was_seen(self, thumb, covered, restless):
+        now = time.monotonic()
+        for picture in self.seen:
+            if now - picture[0] < SEEN_KEEP and difference(picture[1], thumb, covered, restless) < SEEN:
+                picture[0] = now
+                return True
+        return False
 
     async def cancel(self, run_id):
         """A tap or a change of screen can also arrive after the main coach finished."""
@@ -1456,6 +1496,7 @@ class Plugin:
                 self._save_notes(game, notes)
             if answer["lang"] and not question.strip() and not self.settings["language"]:  # neither says what the game is in
                 self.langs[game] = answer["lang"]
+            self.seen.append([time.monotonic(), grey(thumb)])
             self.last_hint = (game, answer["hint"], time.monotonic())
             self.last_depth = answer["depth"] = self.depth
             if answer["scene"]:

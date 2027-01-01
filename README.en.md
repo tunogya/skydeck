@@ -92,6 +92,7 @@ The menu is in Chinese, so each setting is listed with its name there.
 | Always show the agent (一直显示 Agent) | On | When off, the icon appears only while working |
 | Thinking effort (思考强度) | Fast (快速) | For sums or planning choose careful (仔细) or deep (深入): more accurate, but slower and uses more |
 | Automatic interval (自动指导间隔) | 30 s | The least time between two automatic looks, 10 to 120 s |
+| Automatic questions per hour (每小时自动提问上限) | No limit (不限) | Or 10, 20, 30 or 60, all games together. At the limit automatic guidance pauses; you can still ask by hand |
 
 ## Privacy and usage
 
@@ -102,7 +103,7 @@ The menu is in Chinese, so each setting is listed with its name there.
 - The AIs can only look and answer. They cannot run commands or read or write files.
 - Local screenshots are deleted after use. The Antigravity CLI keeps a copy of its own; Skydeck puts it in a separate temporary folder and deletes it at the next question or when the program ends, so it does not enter your Antigravity history. The AI's game memory and the settings are kept on the Deck. They are sent only with a look, and only those of the current game.
 - The AIs' replies and the questions you type are written to the game's Steam notes, which Steam syncs to your Steam Cloud. You can switch this off in the settings.
-- Automatic guidance compares pictures on the Deck and asks only after a change, but it still keeps using your allowance.
+- Automatic guidance compares pictures on the Deck and asks only after a change. It skips empty screens and pictures answered in the last three minutes, but it still keeps using your allowance. With 10% or less of the coach's plan left it pauses, to keep the rest for your own questions.
 
 ## Known limits
 
