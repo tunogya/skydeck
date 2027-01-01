@@ -47,11 +47,13 @@ interface Answer {
   error?: string; busy?: boolean; cancelled?: boolean;
 }
 /** Chosen by the backend to stand out from what is behind the words on the last screenshot. */
-export interface Colors { crab: string; logo: string; error: string; lanes: [Lane, Lane] }
+export interface Colors { crab: string; logo: string; error: string; lanes: Lane[] }
 /** One for each of the captions. */
 export interface Lane { text: string; edge: string; crab: string; logo: string }
 /** What an AI that is not the main coach has to say. */
 export interface Second { coach: CoachId; lang: string; hint: string; done: boolean; read: boolean }
+/** A caption of the question before, still sliding while the next one is asked and answered. */
+export interface Passing { run: number; lane: number; text: string; lang: string; sign?: CoachId }
 /** What is left of a limit of someone's plan: percent, and when it starts anew, in seconds since 1970. */
 export type Left = [percent: number, resets: number | null];
 type Screen = "same" | "moving" | "replaced";
@@ -71,6 +73,8 @@ export interface State {
   marks: Mark[];
   others: CoachId[]; // the AIs that were asked besides the coach; each has a lane in this order
   voices: Second[];
+  lane: number; // that of the coach's caption; the others follow below
+  passing: Passing[];
   lastVoices: Second[];
   notesFailed?: boolean; // the last reply could not be written to the Steam notes
   problems: Partial<Record<CoachId, string>>; // of those others
@@ -131,7 +135,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export class Guide {
   state: State = { game: currentGame(), phase: "idle", lang: "", hint: "", lastHint: "", hintRead: false, words: true, run: 0, marks: [], auto: false, looking: false,
-    others: [], voices: [], lastVoices: [], problems: {}, left: {},
+    others: [], voices: [], lane: 0, passing: [], lastVoices: [], problems: {}, left: {},
     colors: { crab: "#d97757", logo: "#ffffff", error: "#ff6b6b", lanes: [LANE, LANE] } };
   private listeners = new Set<() => void>();
   private hideTimer?: ReturnType<typeof setTimeout>;
@@ -273,9 +277,27 @@ export class Guide {
     this.rest();
   };
 
-  /** Is another AI still thinking, or its caption still on the way? */
+  /** An earlier caption has left the screen. */
+  onPassed = (run: number, lane: number) => {
+    this.set({ passing: this.state.passing.filter((p) => p.run !== run || p.lane !== lane) });
+    this.rest();
+  };
+
+  /** What is sliding by right now and may go on doing so during the next question. */
+  private sliding(): Passing[] {
+    const { settings, phase, words, hint, hintRead, lang, run, lane, others, voices } = this.state;
+    if (settings?.pinned || phase === "error") return [];
+    const sign = (coach: CoachId) => others.length ? coach : undefined;
+    return [
+      ...(words && hint && !hintRead ? [{ run, lane, text: hint, lang, sign: sign(settings?.coach ?? "claude") }] : []),
+      ...voices.filter((v) => v.hint && v.done && !v.read && others.includes(v.coach))
+        .map((v) => ({ run, lane: lane + 1 + others.indexOf(v.coach), text: v.hint, lang: v.lang, sign: v.coach })),
+    ];
+  }
+
+  /** Is another AI still thinking, or a caption besides the coach's still on the way? */
   private talking() {
-    return this.state.voices.some((v) => !(v.done && v.read));
+    return this.state.passing.length > 0 || this.state.voices.some((v) => !(v.done && v.read));
   }
 
   /** Is there a pinned caption? It stays until the player closes it, the next question or the time limit. */
@@ -317,10 +339,12 @@ export class Guide {
 
   private async beginTalk() {
     this.syncGame();
-    this.dismiss();
+    // A finished answer stays while the player speaks, perhaps about it.
+    if (this.asking || this.state.phase !== "showing") this.dismiss();
+    clearTimeout(this.hideTimer);
     const talk: NonNullable<Guide["talk"]> = this.talk = { stopping: false };
     this.autoAnswer = false;
-    this.set({ phase: "listening", run: ++this.run });
+    this.set({ phase: "listening" });
     const { game } = this.state;
     let error: string | undefined;
     try {
@@ -374,7 +398,7 @@ export class Guide {
     const settings = this.state.settings!;
     // What was just switched off also leaves the screen.
     if (before?.marks && !settings.marks) this.set({ marks: [] });
-    if (before?.captions && !settings.captions) this.set({ words: false, hintRead: true, voices: [] });
+    if (before?.captions && !settings.captions) this.set({ words: false, hintRead: true, voices: [], passing: [] });
     this.rest();
   }
 
@@ -390,7 +414,7 @@ export class Guide {
     this.asking = false;
     clearTimeout(this.hideTimer);
     clearTimeout(this.pressTimer);
-    this.set({ phase: "idle", hint: "", marks: [], others: [], voices: [] });
+    this.set({ phase: "idle", hint: "", marks: [], others: [], voices: [], lane: 0, passing: [] });
   };
 
   /** From the quick access menu: get the menu off the screen first. */
@@ -416,10 +440,15 @@ export class Guide {
     const run = ++this.run;
     this.question = question === VOICE ? "" : FOLLOW_UPS[question] ?? question;
     this.unnoted = [];
+    // Words still sliding by go on after the screenshot, and the new ones take a free lane.
+    const sliding = auto || again ? [] : this.sliding();
+    const passing = auto ? [] : sliding.length ? sliding : this.state.passing;
+    const taken = passing.map((p) => p.lane);
+    const lane = Math.min(...taken) >= (this.state.settings?.both ? 2 : 1) ? 0 : Math.max(...taken) + 1;
     // Our own drawing must be gone before the screenshot is taken.
     const wasVisible = this.state.phase !== "idle";
     const words = this.state.settings?.captions !== false || !!question.trim() || (this.state.settings?.depth ?? "answer") !== "answer";
-    this.set({ phase: "capturing", run, hintRead: false, words, hint: "", marks: [], others: [], voices: [], lastVoices: [] });
+    this.set({ phase: "capturing", run, hintRead: false, words, hint: "", marks: [], others: [], voices: [], lane, passing, lastVoices: [] });
     if (wasVisible) await sleep(200);
     let answer: Answer;
     try {

@@ -150,7 +150,7 @@ class Unit(unittest.TestCase):
                     self.assertGreaterEqual(contrast(color, rgb), main.READABLE, (name, color, rgb))
         dark = main.pick_colors(plain(0, 0, 0), "top-center")
         self.assertEqual(dark, {"crab": "#d97757", "logo": "#ffffff", "error": "#ff6b6b",
-                                "lanes": [{"text": "#ffffff", "edge": "#1c0f0a", "crab": "#d97757", "logo": "#ffffff"}] * 2})
+                                "lanes": [{"text": "#ffffff", "edge": "#1c0f0a", "crab": "#d97757", "logo": "#ffffff"}] * len(main.LANES)})
         self.assertEqual(main.pick_colors(plain(255, 255, 255), "top-center")["lanes"][0]["text"], "#1c0f0a")
         half = bytes(3 * main.THUMB_W * 20) + b"\xff" * (3 * main.THUMB_W * 20)  # dark above, bright below
         self.assertNotEqual(main.pick_colors(half, "top-left")["error"], main.pick_colors(half, "bottom-left")["error"])
@@ -669,6 +669,9 @@ print("1\\tbluez_input.AA\\tx\\n2\\talsa_output.a.monitor\\tx\\n3\\talsa_input.d
             main.decky.DECKY_USER_HOME, old_home = home, main.decky.DECKY_USER_HOME
             try:
                 self.assertEqual(await say(p), {"question": "/voice"})
+                levels = [e[1] for e in events if e[0] == "level"]
+                self.assertTrue(levels and all(l == 1 for l in levels), levels)
+                self.assertEqual(main.Recorder.level(bytes(3200)), 0)
                 with open(home + "/.local/bin/args") as f:
                     self.assertIn("--device=alsa_input.deck", f.read())
                 answer = await p.analyze("G", "/voice", False, 71)
