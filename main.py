@@ -39,6 +39,7 @@ SCENE_KEEP = 1800  # seconds without a question, after which a new scene begins 
 NOTES_MAX = 1200  # 300 Chinese characters say as much as some 150 words, which take far more room
 HINT_MAX, LABEL_MAX = 400, 30
 HEARD_MAX = 300
+WATCH_MAX = 200
 MODELS = ("claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5")
 COACHES = {"claude": "Claude", "codex": "Codex"}
 PROGRAMS = {"claude": "claude", "codex": "codex"}
@@ -52,8 +53,8 @@ DEFAULTS = {
     "codex_model": "",  # empty: whatever Codex itself would use. Its models change too often to list here.
     "effort": "low",
     "hotkey": "R5",
-    "interval": 30,
-    "auto_limit": 0,  # automatic questions in an hour; 0: as many as come up
+    "watch_every": 10,  # seconds at least between two looks of the coach while it watches for something
+    "auto_limit": 0,  # of those in an hour; 0: as many as come up
     "crab": "top-center",
     "crab_idle": True,
     "marks": True,  # circles, boxes and numbers
@@ -117,6 +118,18 @@ LIMIT_RULE = " Say only as much in title and scene, too. If the player asks abou
 # A question of the player's own comes before whatever else is on the screen.
 ASK_RULE = ("Answer this question and nothing else. The screenshot shows what the player saw when they began to ask: use it as far as it helps with the question, but give no other advice about it, and mark only things that the answer is about. "
             "When the question is not about what is on the screen, answer from what you know of the game. They may also be asking on about your previous hint, such as why, how else, or for more of it.")
+
+# A standing request: the coach gets pictures without anyone pressing a button, and keeps quiet until the moment comes.
+DUE_RULE = ("Nobody pressed a button for this screenshot. The player is playing and left you one standing request: {}\n"
+            'Put one more key at the very beginning of the JSON object, before all others, "due": boolean. true only if this screenshot clearly shows the very moment the request speaks of, so that help is of use right now. '
+            "false for anything else: another kind of screen, a moment that only resembles it, one that is coming or just over, or when you can't tell. "
+            "Most screenshots are not the moment, and an unwanted hint is worse than a missed one. When due is false, leave every other value empty and give no advice, however useful it seems. "
+            "When it is true, do what was asked and nothing else. For the choice of language, the request counts as the player's question.")
+# Goes with every question of the player's own, since any may turn out to be such a request.
+WATCH_RULE = ('Instead of asking something now, the player may want you to keep an eye out from now on ("when I pick a card, help me choose", "remind me to save money in shops"), or to change or end that. Their standing request so far: {}\n'
+              'Add one more key right after "scene", "watch": string. "" when they only ask a question, which is the usual case. "stop" when they want you to stop watching. Otherwise the whole standing request from now on, short, in their own words and language, complete in itself, and joined with the one so far if they add to it. '
+              "You get a picture only after the screen has changed a lot and come to rest, and seconds pass before you can answer. So you can't watch for what is quick or small, such as falling health or a coming attack: for such a wish leave watch empty and say in hint that you are too slow for it. "
+              "When you set watch, hint only confirms in a few words what you will watch for, without marks. Only if that moment is on the screen right now, help with it at once instead.")
 
 
 def adapt(prompt, *changes):
@@ -476,7 +489,13 @@ def parse_answer(text, width, height, name="Claude", with_marks=True):
         return " ".join(data[key].split())[:limit] if isinstance(data.get(key), str) else ""
     return {"lang": clean_lang(data.get("lang")), "hint": hint, "marks": marks,
             "notes": notes.strip()[:NOTES_MAX] if isinstance(notes, str) else None,
-            "title": line("title", TITLE_MAX), "scene": line("scene", SCENE_MAX), "heard": line("heard", HEARD_MAX)}
+            "title": line("title", TITLE_MAX), "scene": line("scene", SCENE_MAX), "heard": line("heard", HEARD_MAX), "watch": line("watch", WATCH_MAX)}
+
+
+
+def is_due(text):
+    """Whether an answer to a standing request, maybe still being written, says that the moment has come."""
+    return bool(re.search(r'"due"\s*:\s*true\b', text))
 
 
 def parse_partial(text, width, height):
@@ -580,8 +599,9 @@ class ClaudeWorker:
         self.used = not cleared
         return cleared
 
-    async def ask(self, jpeg, text, on_text):
-        """Return the full answer, or None if interrupt() was called. on_text gets the answer so far."""
+    async def ask(self, jpeg, text, on_text, first=None, last=None):
+        """Return the full answer, or None if interrupt() was called. on_text gets the answer so far.
+        first, last: keys that this question adds to the answer, which a Claude learns from the text alone."""
         self.used, self.interrupted = True, False
         await self._send({"type": "user", "message": {"role": "user", "content": [
             {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg",
@@ -777,10 +797,14 @@ class CodexWorker:
         if not self.hears:
             raise GuideError("当前的 Codex 模型听不了语音，请在设置里把 Codex 模型换成默认或 GPT-6.3 Astra")
 
-    async def ask(self, jpeg, text, on_text, sound=None):
-        """Return the full answer, or None if interrupt() was called. on_text gets the answer so far."""
+    async def ask(self, jpeg, text, on_text, sound=None, first=None, last=None):
+        """Return the full answer, or None if interrupt() was called. on_text gets the answer so far.
+        first, last: names and types of the keys that this question adds to the answer."""
         self.interrupted, self.turn = False, None
         schema = SCHEMAS[self.role]
+        if first or last:
+            keys = {**{k: {"type": t} for k, t in (first or {}).items()}, **schema["properties"], **{k: {"type": t} for k, t in (last or {}).items()}}
+            schema = {**schema, "properties": keys, "required": list(keys)}
         given = [{"type": "text", "text": text, "text_elements": []}]
         if sound:
             await self._check_hearing()
@@ -1481,7 +1505,8 @@ class Plugin:
         for voice in voices.values():
             await voice.cancel()
 
-    def _question(self, game, question, width, height, steam_lang, seat="main", spoken=False, *, settings=None):
+    def _question(self, game, question, width, height, steam_lang, seat="main", spoken=False, *, settings=None, due="", watch=""):
+        """due: the standing request, when this is a look for it. watch: the same, when the player asks something else."""
         settings = settings or self._for(game)
         depth = settings["depth"]
         text = [f"Screenshot size: {width}x{height} pixels. Game: {game or 'none, this is the Steam menu'}."]
@@ -1504,15 +1529,21 @@ class Plugin:
             if depth == "point" and seat == "main" and not settings["marks"]:
                 text.append("Marks are switched off, so name the things to look at in hint instead.")
         if question == VOICE:
-            text += [VOICE_RULE, ASK_RULE]
+            text += [VOICE_RULE, ASK_RULE, WATCH_RULE.format(watch or "none")]
         elif question.strip():
             text += [*([SPOKEN] if spoken else []), f"The player asks: {question.strip()}", ASK_RULE]
+            if seat == "main":
+                text.append(WATCH_RULE.format(watch or "none"))
+        elif due:
+            text.append(DUE_RULE.format(due))
         else:
             text.append("What should the player do now?")
         return "\n".join(text)
 
-    async def analyze(self, game, question="", auto=False, run_id=0, steam_lang="schinese", note_title="", covered=(), shot=None):
-        """About the screenshot that take_shot made, or else about a new one, with our own drawing at `covered`."""
+    async def analyze(self, game, question="", auto=False, run_id=0, steam_lang="schinese", note_title="", covered=(), shot=None, watch=""):
+        """About the screenshot that take_shot made, or else about a new one, with our own drawing at `covered`.
+
+        watch: the player's standing request. auto: this is a look for it, and the answer may be just {"quiet": True}."""
         if self.busy:
             return {"busy": True}
         self.busy, self.cancelled, self.run_id = True, False, run_id
@@ -1522,6 +1553,7 @@ class Plugin:
         saved = self.shots.get(shot)
         settings = self._for(game, saved[2] if saved else None)
         coach_id = settings["coach"]
+        watch = " ".join(watch.split())[:WATCH_MAX]
         self.note_title = note_title
         started = time.monotonic()
         try:
@@ -1577,6 +1609,8 @@ class Plugin:
 
             async def on_text(so_far):
                 nonlocal shown, first
+                if auto and not is_due(so_far):
+                    return
                 lang, hint, marks = parse_partial(so_far, width, height)
                 no_order(marks)
                 partial = lang, hint, color_marks(marks, thumb, mark_colors) if with_marks else []
@@ -1589,12 +1623,13 @@ class Plugin:
                 self.asking = await self._get_worker(game, settings=settings)
                 if self.cancelled:
                     return None
-                given = jpeg, self._question(game, question, width, height, steam_lang, spoken=bool(heard), settings=settings), on_text
+                given = jpeg, self._question(game, question, width, height, steam_lang, spoken=bool(heard), settings=settings, due=watch if auto else "", watch=watch), on_text
+                keys = {"first": {"due": "boolean"}} if auto else {"last": {"watch": "string"}} if question.strip() else {}
                 if question != VOICE:
-                    return await self.asking.ask(*given)
+                    return await self.asking.ask(*given, **keys)
                 if recording not in self.sounds:
                     raise GuideError("录音已经不在了，请再说一次")
-                return await self.asking.ask(*given, self.sounds[recording])
+                return await self.asking.ask(*given, self.sounds[recording], **keys)
             name = COACHES[coach_id]
             self.answer_task = asyncio.create_task(ask())
             try:
@@ -1606,13 +1641,19 @@ class Plugin:
                 return {"cancelled": True}
             if self.cancelled or text is None:
                 return {"cancelled": True}
+            if auto and not is_due(text):
+                self.seen.append([time.monotonic(), grey(thumb), self.asked_covered])
+                decky.logger.info("%s kept quiet after %.1f s", name, time.monotonic() - started)
+                return {"quiet": True}
             answer = parse_answer(text, width, height, name, with_marks)
+            if auto or not question.strip():
+                answer["watch"] = ""
             no_order(answer["marks"])
             color_marks(answer["marks"], thumb, mark_colors)
             notes = answer.pop("notes")
             if notes and epoch == self.notes_epoch:
                 self._save_notes(game, notes)
-            if answer["lang"] and not question.strip() and not settings["language"]:  # neither says what the game is in
+            if answer["lang"] and not auto and not question.strip() and not settings["language"]:  # neither says what the game is in
                 self.langs[game] = answer["lang"]
             self.seen.append([time.monotonic(), grey(thumb), self.asked_covered])
             self.last_hint = (game, answer["hint"], time.monotonic())

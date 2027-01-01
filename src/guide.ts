@@ -36,13 +36,14 @@ export interface Settings {
   depth: Depth; // how much a first answer gives away
   steam_notes: boolean; // write the replies down in the game's Steam notes
   language: string; // to answer in; empty: that of the game
-  interval: number;
-  auto_limit: number; // automatic questions in an hour; 0: any number
+  watch_every: number; // seconds at least between two looks of the coach
+  auto_limit: number; // of those in an hour; 0: any number
   goals: Record<string, string>;
   games?: Record<string, Partial<Settings>>; // by name, those with their own values for some of the above
 }
 interface Answer {
-  lang?: string; hint?: string; title?: string; scene?: string; heard?: string; marks?: Mark[]; seconds?: number;
+  lang?: string; hint?: string; title?: string; scene?: string; heard?: string; watch?: string; marks?: Mark[]; seconds?: number;
+  quiet?: boolean; // not the moment the player spoke of
   error?: string; unheard?: boolean; busy?: boolean; cancelled?: boolean;
 }
 /** Chosen by the backend to stand out from what is behind the words on the last screenshot. */
@@ -84,15 +85,15 @@ export interface State {
   left: Partial<Record<CoachId, Left[]>>; // as of the last answer
   seconds?: number;
   colors: Colors;
-  auto: boolean;
-  paused?: { why: "limit" | "plan"; until?: number }; // automatic guidance asks nothing for now
+  watch: string; // what the player wants to be told about when it comes; empty: nothing
+  paused?: { why: "limit" | "plan"; until?: number }; // the coach gets no pictures for that now
   looking: boolean; // a screenshot is being taken while our drawing may stay up
   settings?: Settings; // as they are for this game
 }
 
 const getSettings = callable<[], Settings>("get_settings");
 const setSetting = callable<[key: string, value: unknown, game: string], Settings>("set_setting");
-const analyze = callable<[game: string, question: string, auto: boolean, run: number, steamLang: string, noteTitle: string, covered: Area[], shot: number | null], Answer>("analyze");
+const analyze = callable<[game: string, question: string, auto: boolean, run: number, steamLang: string, noteTitle: string, covered: Area[], shot: number | null, watch: string], Answer>("analyze");
 const look = callable<[covered: Area[], targets: Area[]], Look>("look");
 const cancel = callable<[run: number], void>("cancel");
 export const getCoaches = callable<[], Coach[]>("get_coaches");
@@ -138,12 +139,13 @@ const MOVING_MS = 8000; // when the picture never settles, ask anyway after this
 // Slow down only when nothing new needs guidance and no marks need tracking.
 const idleLookDelay = (stillMs: number) =>
   stillMs >= 120_000 ? 15_000 : stillMs >= 30_000 ? 10_000 : stillMs >= 10_000 ? 5000 : LOOK_MS;
+const FAILS_MAX = 3; // in a row; a standing request should outlive a short loss of the network
 const HOUR_MS = 3600_000;
 const PLAN_STOP = 10; // percent left of the plan at which the rest is kept for the player's own questions
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export class Guide {
-  state: State = { game: currentGame(), phase: "idle", lang: "", hint: "", lastHint: "", queued: 0, recording: false, snapping: false, hintRead: false, words: true, run: 0, marks: [], auto: false, looking: false,
+  state: State = { game: currentGame(), phase: "idle", lang: "", hint: "", lastHint: "", queued: 0, recording: false, snapping: false, hintRead: false, words: true, run: 0, marks: [], watch: "", looking: false,
     others: [], voices: [], lane: 0, passing: [], lastVoices: [], problems: {}, left: {},
     colors: { crab: "#d97757", logo: "#ffffff", error: "#ff6b6b", lanes: [LANE, LANE] } };
   private listeners = new Set<() => void>();
@@ -163,9 +165,10 @@ export class Guide {
   private noticeTimer?: ReturnType<typeof setTimeout>;
   private question = ""; // of the current run
   private unnoted?: Reply[]; // what the others said before the coach has named the scene; afterwards undefined
-  private autoAnswer = false; // the answer on screen came from auto mode
+  private autoAnswer = false; // the answer on screen may give way to the next moment
   private changedSince = 0;
   private failedLooks = 0;
+  private failedAsks = 0;
   private calmSince?: number;
   private autoAsked: number[] = []; // when, in the last hour; all games together
   private screen: Screen = "same"; // compared with the screenshot being analysed
@@ -187,7 +190,7 @@ export class Guide {
   stop() {
     clearInterval(this.gameTimer);
     this.clear();
-    if (this.state.auto) this.setAuto(false);
+    if (this.state.watch) this.setWatch("");
     clearTimeout(this.autoTimer);
     removeEventListener("captured", this.onCaptured);
     removeEventListener("partial", this.onPartial);
@@ -212,7 +215,7 @@ export class Guide {
     const game = currentGame();
     if (game.id === this.state.game.id && game.name === this.state.game.name) return false;
     this.clear();
-    if (this.state.auto) this.setAuto(false);
+    if (this.state.watch) this.setWatch("");
     this.lastAsked = 0;
     this.autoAnswer = false;
     this.set({ game, lastHint: "", seconds: undefined, lastVoices: [], problems: {} });
@@ -496,7 +499,7 @@ export class Guide {
     this.lastAsked = Date.now();
     this.calmSince = undefined;
     this.changedSince = 0;
-    if (!auto && this.state.auto) { // don't carry a long idle delay past a button press
+    if (!auto && this.state.watch) { // don't carry a long idle delay past a button press
       clearTimeout(this.autoTimer);
       this.autoTimer = setTimeout(this.autoTick, LOOK_MS);
     }
@@ -525,7 +528,7 @@ export class Guide {
       if (!this.current(run)) return;
       this.screen = "same" as Screen; // changes while we wait
       const problem = spoken.error ? { error: spoken.error, unheard: true } : taken?.error ? { error: taken.error } : undefined;
-      this.pending = { run, answer: problem ? Promise.resolve(problem) : analyze(this.state.game.name, spoken.question ?? "", auto, run, language, title, auto ? this.inkAreas() : [], taken?.shot ?? null) };
+      this.pending = { run, answer: problem ? Promise.resolve(problem) : analyze(this.state.game.name, spoken.question ?? "", auto, run, language, title, auto ? this.inkAreas() : [], taken?.shot ?? null, this.state.watch) };
       this.watchScreen(run, auto).catch(console.error);
       answer = await this.pending.answer;
     } catch (e) {
@@ -544,7 +547,11 @@ export class Guide {
     if (answer.busy) answer = { error: "上一次分析还没结束，请稍等" };
     if (answer.error) {
       this.noteAll();
-      if (auto) this.setAuto(false);
+      if (auto && ++this.failedAsks < FAILS_MAX) {
+        this.dismiss();
+        return this.next();
+      }
+      if (auto) this.setWatch("");
       this.queue = []; // they would most likely fail as well
       this.set({ queued: 0 });
       return this.show("error", answer.error, [], undefined, 6);
@@ -553,9 +560,16 @@ export class Guide {
       this.dismiss(); // the auto loop looks again when it is due
       return this.next();
     }
+    if (auto) this.failedAsks = 0;
+    if (answer.quiet) {
+      this.dismiss();
+      return this.next();
+    }
+    const watch = auto ? "" : answer.watch ?? "";
+    if (watch) this.setWatch(watch === "stop" ? "" : watch, false);
     // While everything moves, the words still help but the marks would point at the wrong place.
     const marks = this.visibleMarks(answer.marks ?? []);
-    this.autoAnswer = auto;
+    this.autoAnswer = auto || !!watch; // a pinned confirmation must not hold up what it confirms
     if (answer.heard) this.question = answer.heard;
     this.set({ lastHint: answer.hint ?? "" });
     this.noteAll(answer.hint ? [{ hint: answer.hint }] : [], answer.title, answer.scene);
@@ -672,27 +686,29 @@ export class Guide {
     ]));
   };
 
-  // Auto mode is never saved: it uses up the plan, so it starts off every time.
-  setAuto = (auto: boolean) => {
-    if (auto && (this.syncGame() || !this.state.game.name)) return;
+  /** What to watch for; empty: nothing any more. Never saved: it uses up the plan, so every game starts without.
+   * `start`: nobody is being asked, so get the AI going, or let it go. */
+  setWatch = (watch: string, start = true) => {
+    watch = watch.trim();
+    if (watch && (this.syncGame() || !this.state.game.name)) return;
     clearTimeout(this.autoTimer);
-    this.set({ auto, paused: undefined });
-    this.changedSince = this.failedLooks = 0;
+    this.set({ watch, paused: undefined });
+    this.changedSince = this.failedLooks = this.failedAsks = 0;
     this.calmSince = undefined;
-    if (auto) {
-      warmUp(this.state.game.name).catch(console.error);
+    if (watch) {
+      if (start) warmUp(this.state.game.name).catch(console.error);
       this.autoTimer = setTimeout(this.autoTick, 3000);
     } else {
       if (this.asking === "auto") {
         this.dismiss();
         this.next().catch(console.error);
       }
-      stopWorker().catch(console.error);
+      if (start) stopWorker().catch(console.error);
     }
   };
 
   private autoTick = async () => {
-    if (!this.state.auto || this.syncGame()) return;
+    if (!this.state.watch || this.syncGame()) return;
     const timer = this.autoTimer;
     try {
       // An answer the player asked for stays until it is closed or times out.
@@ -700,7 +716,7 @@ export class Guide {
     } catch (e) {
       console.error("[Skydeck]", e);
     }
-    if (this.state.auto && timer === this.autoTimer) {
+    if (this.state.watch && timer === this.autoTimer) {
       const delay = this.state.marks.length && this.autoAnswer ? MARK_LOOK_MS
         : this.calmSince !== undefined && this.state.phase === "idle" && !this.state.paused
         ? idleLookDelay(Date.now() - this.calmSince) : LOOK_MS;
@@ -713,7 +729,7 @@ export class Guide {
     const now = Date.now();
     const paused = this.checkPause(now);
     if (this.state.phase !== "idle") return true; // old marks must go as soon as the picture changes
-    const due = this.lastAsked + (this.state.settings?.interval ?? 30) * 1000;
+    const due = this.lastAsked + (this.state.settings?.watch_every ?? 10) * 1000;
     return !paused && now >= due - MOVING_MS;
   }
 
@@ -732,11 +748,11 @@ export class Guide {
   private async askIfChanged() {
     const run = this.run;
     const now = await this.look();
-    if (!this.state.auto || this.asking || this.hold || !this.current(run)) return;
+    if (!this.state.watch || this.asking || this.hold || !this.current(run)) return;
     if (now.error) {
       this.calmSince = undefined;
       if (++this.failedLooks < 3) return;
-      this.setAuto(false);
+      this.setWatch("");
       return this.show("error", now.error, [], undefined, 6);
     }
     this.failedLooks = 0;
@@ -753,7 +769,7 @@ export class Guide {
     if (!now.settled && Date.now() - this.changedSince < MOVING_MS) return;
     if (now.settled && this.state.phase === "showing" && this.state.hintRead) this.dismiss();
     if (this.state.phase === "showing" && !this.state.hintRead) return; // the sentence is still passing by
-    if (Date.now() - this.lastAsked < (this.state.settings?.interval ?? 30) * 1000) return;
+    if (Date.now() - this.lastAsked < (this.state.settings?.watch_every ?? 10) * 1000) return;
     this.changedSince = 0;
     if (now.skip || this.checkPause(Date.now())) return;
     this.autoAsked.push(Date.now());

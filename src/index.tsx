@@ -49,7 +49,7 @@ const pauseText = ({ why, until }: NonNullable<State["paused"]>) => {
   const when = time && (time.toDateString() === new Date().toDateString()
     ? time.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })
     : time.toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }));
-  return `已暂停：${why === "plan" ? "主教练的用量剩得不多，留给你手动提问" : "这一小时的自动提问次数用完了"}${when ? `，${when} 恢复` : ""}`;
+  return `已暂停：${why === "plan" ? "主教练的用量剩得不多，留给你手动提问" : "这一小时看画面的次数用完了"}${when ? `，${when} 恢复` : ""}`;
 };
 const HOTKEYS = [...["L4", "L5", "R4", "R5"].map((b) => ({ data: b, label: b })), { data: "none", label: "关闭" }];
 
@@ -84,8 +84,9 @@ const Panel: FC = () => {
 };
 
 const GamePanel: FC<{ state: State }> = ({ state }) => {
-  const { settings, auto, lastHint, seconds, lastVoices, problems, notesFailed, game: { name: game } } = state;
+  const { settings, watch, lastHint, seconds, lastVoices, problems, notesFailed, game: { name: game } } = state;
   const [question, setQuestion] = useState("");
+  const [wish, setWish] = useState("");
   const [goal, setGoal] = useState<string>();
   const [notes, setNotes] = useState("");
   const [coaches, setCoaches] = useState<Coach[]>();
@@ -128,8 +129,13 @@ const GamePanel: FC<{ state: State }> = ({ state }) => {
       {lastHint && <PanelSectionRow>{lastHint}{seconds ? `（${seconds} 秒）` : ""}</PanelSectionRow>}
       {lastVoices.map((v) => <PanelSectionRow key={v.coach}>{NAMES[v.coach]}：{v.hint}</PanelSectionRow>)}
       <PanelSectionRow>
-        <ToggleField label="自动指导" description={auto && state.paused ? pauseText(state.paused) : "画面变化并停稳后自动分析，会持续消耗用量"}
-          checked={auto} disabled={!game} onChange={guide.setAuto} />
+        {watch
+          ? <ButtonItem label={`正在盯着：${watch}`} layout="below" onClick={() => guide.setWatch("")}
+              description={state.paused ? pauseText(state.paused) : "到时候才提示。看画面会持续消耗用量"}>不用盯了</ButtonItem>
+          : <>
+            <TextField label="帮我盯着" description="例如“选牌时帮我挑”。也可以按住快捷键说" disabled={!game} value={wish} onChange={(e) => setWish(e.target.value)} />
+            <ButtonItem layout="below" disabled={!game || !wish.trim()} onClick={() => { guide.setWatch(wish); setWish(""); }}>开始盯</ButtonItem>
+          </>}
       </PanelSectionRow>
     </PanelSection>
 
@@ -212,11 +218,11 @@ const GamePanel: FC<{ state: State }> = ({ state }) => {
           checked={settings.crab_idle} onChange={(on) => guide.save("crab_idle", on)} />
       </PanelSectionRow>
       <PanelSectionRow>
-        <SliderField label="自动指导间隔" description="两次自动分析之间至少隔这么久" value={settings.interval} min={10} max={120} step={10} showValue valueSuffix=" 秒"
-          onChange={(v) => guide.save("interval", v)} />
+        <SliderField label="盯画面的间隔" description="帮你盯着时，两次看画面之间至少隔这么久。越短越及时，也越耗用量" value={settings.watch_every} min={10} max={120} step={10} showValue valueSuffix=" 秒"
+          onChange={(v) => guide.save("watch_every", v)} />
       </PanelSectionRow>
       <PanelSectionRow>
-        <DropdownItem label="每小时自动提问上限" description="到了上限就暂停，手动提问不受影响" rgOptions={AUTO_LIMITS} selectedOption={settings.auto_limit}
+        <DropdownItem label="每小时看画面上限" description="帮你盯着时，到了上限就暂停，手动提问不受影响" rgOptions={AUTO_LIMITS} selectedOption={settings.auto_limit}
           onChange={(o) => guide.save("auto_limit", o.data)} />
       </PanelSectionRow>
       <PanelSectionRow>

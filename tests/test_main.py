@@ -724,9 +724,26 @@ class Unit(unittest.TestCase):
                     self.assertIn("settings: ja", p.worker.ask.await_args.args[1])
                     self.assertFalse(p.voices)
                     p.settings = old
-                    await p.analyze("G", auto=True, run_id=94)
+                    # Nobody asked: silence, unless the coach says that the moment has come.
+                    def look(answer, **how):
+                        p.worker.ask.return_value, p.settings = answer, old
+                        return p.analyze("G", auto=True, run_id=94, watch="shops", **how)
+                    await p.warm_up("G")
+                    known = p.langs.get("G"), p.last_hint
+                    for silent in ('{"due": false, "hint": "buy!"}', '{"hint": "buy!"}', '{"due": false, "hint": ""}'):
+                        self.assertEqual(await look(silent), {"quiet": True})
+                    self.assertEqual((p.langs.get("G"), p.last_hint), known)
+                    answer = await look('{"due": true, "lang": "fr", "hint": "buy!", "watch": "stop"}')
+                    self.assertEqual((answer["hint"], answer["watch"], p.langs.get("G")), ("buy!", "", known[0]))
                     self.assertEqual(p.worker.key[0], "codex")
-                    self.assertIn("settings: en", p.worker.ask.await_args.args[1])
+                    call = p.worker.ask.await_args
+                    self.assertIn("settings: en", call.args[1]); self.assertIn("standing request: shops", call.args[1])
+                    self.assertEqual(call.kwargs, {"first": {"due": "boolean"}})
+                    p.settings = old
+                    p.worker.ask.return_value = '{"hint": "ok", "watch": "shops and fights"}'
+                    self.assertEqual((await p.analyze("G", "fights too", run_id=95, watch="shops"))["watch"], "shops and fights")
+                    call = p.worker.ask.await_args
+                    self.assertIn("so far: shops", call.args[1]); self.assertEqual(call.kwargs, {"last": {"watch": "string"}})
             finally:
                 await p._unload()
         asyncio.run(go())
@@ -935,10 +952,10 @@ print("1\\tbluez_input.AA\\tx\\n2\\talsa_output.a.monitor\\tx\\n3\\talsa_input.d
     def test_settings(self):
         async def go():
             p = main.Plugin(); p.settings = dict(main.DEFAULTS)
-            await p.set_setting("model", "evil"); await p.set_setting("effort", "evil"); await p.set_setting("x", 1); await p.set_setting("auto_limit", 7); await p.set_setting("coach", "evil"); await p.set_setting("interval", 20)
+            await p.set_setting("model", "evil"); await p.set_setting("effort", "evil"); await p.set_setting("x", 1); await p.set_setting("auto_limit", 7); await p.set_setting("coach", "evil"); await p.set_setting("watch_every", 20)
             return p._load()
         got = asyncio.run(go())
-        self.assertEqual((got["interval"], got["model"], got["effort"], got["coach"], "x" in got), (20, main.MODELS[0], "low", "claude", False))
+        self.assertEqual((got["watch_every"], got["model"], got["effort"], got["coach"], "x" in got), (20, main.MODELS[0], "low", "claude", False))
 
     def test_settings_of_one_game(self):
         """They start as what is in force, change alone, and are gone once the player drops them."""
@@ -953,8 +970,8 @@ print("1\\tbluez_input.AA\\tx\\n2\\talsa_output.a.monitor\\tx\\n3\\talsa_input.d
             await p.set_setting("coach", "codex", "A"); await p.set_setting("effort", "evil", "A")
             await p.set_setting("marks", False, "A"); await p.set_setting("captions", False, "A")  # one of them stays
             await p.set_setting("captions", False, "B")  # for all the others
-            await p.set_setting("depth", "nudge", "B"); await p.set_setting("interval", 60, "A")
-            def of(game): s = p._for(game); return s["coach"], s["depth"], s["marks"], s["captions"], s["interval"]
+            await p.set_setting("depth", "nudge", "B"); await p.set_setting("watch_every", 60, "A")
+            def of(game): s = p._for(game); return s["coach"], s["depth"], s["marks"], s["captions"], s["watch_every"]
             self.assertEqual(of("A"), ("codex", "point", False, True, 60))
             self.assertEqual(of("B"), ("claude", "nudge", True, False, 60))
             self.assertEqual(p._for("A")["depth"], "point")

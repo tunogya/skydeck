@@ -17,7 +17,7 @@ function setup(t, overrides = {}) {
   const requests = [], shots = [], cancelled = [], events = {}, noted = [], talked = [];
   const rpc = {
     get_settings: async () => ({ captions: true }),
-    analyze: (game, question, auto, run, language, title, covered, shot) => new Promise(resolve => requests.push({ game, question, auto, run, title, shot, resolve })),
+    analyze: (game, question, auto, run, language, title, covered, shot, watch) => new Promise(resolve => requests.push({ game, question, auto, run, title, shot, watch, resolve })),
     cancel: async run => cancelled.push(run),
     take_shot: async covered => { shots.push(covered); return { shot: shots.length }; },
     warm_up: async () => {},
@@ -119,13 +119,13 @@ test("a new AppID clears hints and stops other coaches even with the same name",
 test("switching during an auto screenshot prevents analysis of the new game", async t => {
   const { promise, resolve } = Promise.withResolvers();
   const { router, guide, requests } = setup(t, { look: () => promise });
-  guide.setAuto(true);
+  guide.setWatch("shops");
   t.mock.timers.tick(3000);
   assert.equal(guide.state.looking, true);
   router.MainRunningApp = { appid: 2, display_name: "Other" };
   resolve({ changed: true, settled: true });
   await nextTurn();
-  assert.equal(guide.state.auto, false);
+  assert.equal(guide.state.watch, "");
   assert.equal(requests.length, 0);
 });
 
@@ -154,23 +154,23 @@ test("a typed question survives an old hint expiring while the side menu closes"
   assert.equal(guide.state.hint, "new");
 });
 
-test("switching off automatic guidance cancels an automatic request but leaves manual ones alone", async t => {
+test("switching off watching cancels an automatic request but leaves manual ones alone", async t => {
   const { guide, requests, cancelled, events } = setup(t);
-  guide.setAuto(true);
+  guide.setWatch("shops");
   t.mock.timers.tick(3000);
   await nextTurn();
   const auto = requests[0];
   assert.equal(auto.auto, true);
   events.captured(true, {}, [], auto.run);
-  guide.setAuto(false);
+  guide.setWatch("");
   assert.deepEqual(cancelled, [auto.run]);
   auto.resolve({ hint: "stale" });
   await nextTurn();
   assert.equal(guide.state.lastHint, "");
-  guide.setAuto(true);
+  guide.setWatch("shops");
   const manual = guide.ask();
   await nextTurn();
-  guide.setAuto(false);
+  guide.setWatch("");
   assert.deepEqual(cancelled, [auto.run]);
   requests[1].resolve({ hint: "requested" });
   await manual;
@@ -306,9 +306,9 @@ test("a Steam note lasts as long as its title, and the player may rename it", as
   assert.equal(again.notes().length, 4);
 });
 
-test("a press while automatic guidance asks unseen asks right away", async t => {
+test("a press while watching asks unseen asks right away", async t => {
   const { guide, requests, cancelled, events, tap } = setup(t);
-  guide.setAuto(true);
+  guide.setWatch("shops");
   t.mock.timers.tick(3000);
   await nextTurn();
   events.captured(true, {}, [], requests[0].run);
@@ -344,10 +344,10 @@ const pass = async (t, seconds) => {
   for (let i = 0; i < seconds; i++) { t.mock.timers.tick(1000); await nextTurn(); }
 };
 
-test("automatic guidance looks no more often than is of use", async t => {
+test("watching looks no more often than is of use", async t => {
   let looks = 0, now = { changed: false, settled: true };
-  const { guide, requests } = setup(t, { look: async () => { looks++; return now; } });
-  guide.setAuto(true);
+  const { guide, requests } = setup(t, { look: async () => { looks++; return now; }, get_settings: async () => ({ captions: true, watch_every: 30 }) });
+  guide.setWatch("shops");
   await pass(t, 60);
   assert.ok(looks >= 10 && looks <= 16, `${looks} looks at a still picture in a minute`);
   now = { changed: true, settled: true, skip: true };
@@ -368,10 +368,10 @@ test("long idle periods slow down checks, motion and manual questions restore fa
   const looks = [];
   let picture = { changed: false, settled: true };
   const { guide, tap, requests } = setup(t, {
-    get_settings: async () => ({ captions: true, interval: 10 }),
+    get_settings: async () => ({ captions: true, watch_every: 10 }),
     look: async () => { looks.push(Date.now()); return picture; },
   });
-  guide.setAuto(true);
+  guide.setWatch("shops");
   await pass(t, 180);
   const gaps = looks.slice(1).map((at, i) => at - looks[i]);
   assert.deepEqual([...new Set(gaps)], [2000, 5000, 10000, 15000]);
@@ -416,11 +416,11 @@ test("only visible comments need fonts, once per document and subset", () => {
   assert.equal(doc.fonts.size, 5);
 });
 
-test("automatic guidance pauses at the hourly limit and when the plan runs low", async t => {
-  const { guide, requests, events } = setup(t, { get_settings: async () => ({ captions: true, coach: "claude", interval: 10, auto_limit: 2 }) });
+test("watching pauses at the hourly limit and when the plan runs low", async t => {
+  const { guide, requests, events } = setup(t, { get_settings: async () => ({ captions: true, coach: "claude", watch_every: 10, auto_limit: 2 }) });
   const answer = async () => { requests.at(-1).resolve({ hint: "x" }); await nextTurn(); guide.dismiss(); };
   await nextTurn();
-  guide.setAuto(true);
+  guide.setWatch("shops");
   await pass(t, 4);
   await answer();
   await pass(t, 14);
@@ -611,7 +611,7 @@ test("local changes clear automatic annotations without asking again", async t =
   const { guide, requests } = setup(t, {
     look: async () => ({ changed: ++looks === 1, settled: true, targetChanged: looks > 1 }),
   });
-  guide.setAuto(true);
+  guide.setWatch("shops");
   await pass(t, 3);
   requests[0].resolve({ hint: "keep", marks: [{ step: 1 }] });
   await nextTurn();
@@ -658,10 +658,10 @@ test("a new answer gets its own annotation deadline even with comments off", asy
   assert.deepEqual([guide.state.marks.length, guide.state.phase], [0, "idle"]);
 });
 
-test("automatic guidance clears annotations before a moving picture settles", async t => {
+test("watching clears annotations before a moving picture settles", async t => {
   let looks = 0;
   const { guide, requests } = setup(t, { look: async () => ({ changed: true, settled: ++looks === 1 }) });
-  guide.setAuto(true);
+  guide.setWatch("shops");
   await pass(t, 3);
   requests[0].resolve({ hint: "text", marks: [{ step: 1 }] });
   await nextTurn();
@@ -794,4 +794,44 @@ test("an error and another game empty the line", async t => {
   requests[1].resolve({ cancelled: true });
   await nextTurn(); await nextTurn();
   assert.deepEqual([guide.state.queued, requests.length], [0, 2]);
+});
+
+test("a standing request comes from an answer, stays quiet until its moment, and ends the same way", async t => {
+  const { guide, requests, noted, tap } = setup(t);
+  await tap();
+  requests[0].resolve({ hint: "ok, shops", watch: "shops", marks: [] });
+  await nextTurn();
+  assert.equal(guide.state.watch, "shops");
+  assert.equal(guide.state.hint, "ok, shops");
+  guide.onHintRead();
+  await pass(t, 16);
+  assert.deepEqual([requests.length, requests[1].auto, requests[1].watch], [2, true, "shops"]);
+  requests[1].resolve({ quiet: true });
+  await nextTurn();
+  assert.deepEqual([guide.state.phase, guide.state.hint, guide.state.watch, guide.state.lastHint], ["idle", "", "shops", "ok, shops"]);
+  assert.equal(noted.length, 1 - Number(!guide.state.settings.steam_notes)); // silence is not written down
+  await pass(t, 12);
+  assert.equal(requests.length, 3);
+  requests[2].resolve({ hint: "keep 50", watch: "stop" }); // only the player ends it
+  await nextTurn();
+  assert.deepEqual([guide.state.hint, guide.state.watch], ["keep 50", "shops"]);
+  await tap();
+  requests[3].resolve({ hint: "done", watch: "stop" });
+  await nextTurn();
+  assert.equal(guide.state.watch, "");
+  await pass(t, 60);
+  assert.equal(requests.length, 4);
+});
+
+test("a standing request outlives two failures, not three", async t => {
+  const { guide, requests } = setup(t);
+  guide.setWatch("shops");
+  for (const left of ["shops", "shops", ""]) {
+    await pass(t, 14);
+    requests.at(-1).resolve({ error: "offline" });
+    await nextTurn();
+    assert.equal(guide.state.watch, left);
+    assert.equal(guide.state.phase, left ? "idle" : "error");
+  }
+  assert.equal(requests.length, 3);
 });
