@@ -274,7 +274,7 @@ export const Overlay: FC = () => {
   const pinned = !!settings?.pinned;
   const captions: CaptionProps[] = [];
   const sign = (id: CoachId) => others.length ? id : undefined;
-  if (words && hint && (pinned || !hintRead) && (phase === "thinking" || phase === "showing"))
+  if (words && hint && (pinned || !hintRead) && (phase === "listening" || phase === "thinking" || phase === "showing"))
     captions.push({ text: hint, lang, lane: 0, colors: colors.lanes[0], sign: sign(coach), onRead: guide.onHintRead });
   if (busy) for (const v of voices) {
     const lane = others.indexOf(v.coach) + 1;

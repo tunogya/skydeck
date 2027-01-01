@@ -509,3 +509,24 @@ test("a question that could not be heard says why and asks nothing", async t => 
   assert.equal(guide.state.hint, "没听清");
   assert.equal(requests.length, 0);
 });
+
+test("the last answer stays while the player speaks and goes when the next question is asked", async t => {
+  const { guide, requests, events } = setup(t);
+  events.button();
+  await nextTurn();
+  requests[0].resolve({ hint: "old", marks: [{ step: 1 }] });
+  await nextTurn();
+  const { run } = guide.state;
+  events.talk();
+  await nextTurn();
+  t.mock.timers.tick(10_000);
+  assert.deepEqual([guide.state.phase, guide.state.hint, guide.state.marks.length, guide.state.run], ["listening", "old", 1, run]); // the same run: the caption slides on
+  guide.onHintRead();
+  assert.equal(guide.state.phase, "listening");
+  events.talk();
+  await nextTurn();
+  assert.deepEqual([guide.state.phase, guide.state.hint, guide.state.marks.length], ["capturing", "", 0]);
+  t.mock.timers.tick(200);
+  await nextTurn();
+  assert.equal(requests.length, 2);
+});

@@ -317,10 +317,12 @@ export class Guide {
 
   private async beginTalk() {
     this.syncGame();
-    this.dismiss();
+    // A finished answer stays while the player speaks, perhaps about it. It goes when the screenshot is taken.
+    if (this.asking || this.state.phase !== "showing") this.dismiss();
+    clearTimeout(this.hideTimer);
     const talk: NonNullable<Guide["talk"]> = this.talk = { stopping: false };
     this.autoAnswer = false;
-    this.set({ phase: "listening", run: ++this.run });
+    this.set({ phase: "listening" });
     const { game } = this.state;
     let error: string | undefined;
     try {
