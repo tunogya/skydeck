@@ -669,6 +669,9 @@ print("1\\tbluez_input.AA\\tx\\n2\\talsa_output.a.monitor\\tx\\n3\\talsa_input.d
             main.decky.DECKY_USER_HOME, old_home = home, main.decky.DECKY_USER_HOME
             try:
                 self.assertEqual(await say(p), {"question": "/voice"})
+                levels = [e[1] for e in events if e[0] == "level"]
+                self.assertTrue(levels and all(l == 1 for l in levels), levels)
+                self.assertEqual(main.Recorder.level(bytes(3200)), 0)
                 with open(home + "/.local/bin/args") as f:
                     self.assertIn("--device=alsa_input.deck", f.read())
                 answer = await p.analyze("G", "/voice", False, 71)

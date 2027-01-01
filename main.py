@@ -818,7 +818,12 @@ class Recorder:
     MIN_SECONDS = 0.4
     SILENCE = 150  # peak of 32767; even a quiet room is louder on a working microphone
 
-    def __init__(self):
+    LEVEL_EVERY = 0.1  # seconds
+    QUIET, LOUD = 60, 4000  # average strength: a quiet room, and someone speaking up near the microphone
+
+    def __init__(self, on_level=None):
+        """on_level gets how loud it is, from 0 to 1, ten times a second."""
+        self.on_level = on_level
         self.proc = self.reading = None
 
     async def start(self):
@@ -834,7 +839,24 @@ class Recorder:
         self.proc = await asyncio.create_subprocess_exec(
             find_program("parecord"), "--raw", "--format=s16le", f"--rate={self.RATE}", "--channels=1", "--latency-msec=50", *device,
             env=clean_env(), stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
-        self.reading = asyncio.create_task(self.proc.stdout.read())
+        self.reading = asyncio.create_task(self._read(self.proc.stdout))
+
+    async def _read(self, out):
+        sound, told = bytearray(), 0
+        step = int(self.LEVEL_EVERY * self.RATE) * 2
+        while chunk := await out.read(step):
+            sound += chunk
+            if len(sound) - told >= step:
+                told = len(sound) // step * step
+                if self.on_level:
+                    self.on_level(self.level(sound[told - step:told]))
+        return bytes(sound)
+
+    @classmethod
+    def level(cls, sound):
+        some = array.array("h", sound)[::4]
+        strength = math.sqrt(sum(v * v for v in some) / len(some))
+        return round(min(max(math.log(max(strength, 1) / cls.QUIET) / math.log(cls.LOUD / cls.QUIET), 0), 1), 2)
 
     async def stop(self):
         """End the recording and return its samples (16-bit, mono)."""
@@ -980,7 +1002,7 @@ class Plugin:
         self.langs = {}  # by game: what the coach found its text to be in, so that the language does not jump
         self.coaches, self.coaches_until = [], {}
         self.coaches_lock = asyncio.Lock()
-        self.recorder, self.sound, self.talk, self.listener = Recorder(), None, 0, None
+        self.recorder, self.sound, self.talk, self.listener = Recorder(self._on_level), None, 0, None
         self.talk_lock = asyncio.Lock()
         self.buttons = Buttons(lambda: (self.settings["hotkey"], self.settings["talk_key"]), self._on_button)
         self.buttons.start()
@@ -1137,6 +1159,9 @@ class Plugin:
 
     # talking ----------------------------------------------------------------
     # Only Codex can hear. As the coach it gets the recording itself; for another coach it first writes down the question.
+    def _on_level(self, level):
+        asyncio.ensure_future(decky.emit("level", level))
+
     async def start_talk(self, game):
         self.talk += 1
         talk, self.sound = self.talk, None

@@ -1,3 +1,4 @@
+import { addEventListener, removeEventListener } from "@decky/api";
 import * as DeckyUI from "@decky/ui";
 import { CSSProperties, FC, useCallback, useEffect, useRef, useState } from "react";
 import { hintFont, isRightToLeft, loadHintFont, plainFont } from "./font";
@@ -111,6 +112,25 @@ const Logo: FC<{ path: string; color: string; mood: Mood }> = ({ path, color, mo
   );
 };
 
+const BARS = 9;
+
+/** In place of the crab or logo while the microphone is on: the latest sound in the middle, earlier ones moving outwards.
+ * It changes only when the backend says how loud it is, ten times a second, and lies flat while nothing is heard. */
+const Wave: FC<{ color: string }> = ({ color }) => {
+  const [levels, setLevels] = useState<number[]>([]);
+  useEffect(() => {
+    const onLevel = (level: number) => setLevels((old) => [level, ...old].slice(0, (BARS + 1) / 2));
+    addEventListener("level", onLevel);
+    return () => { removeEventListener("level", onLevel); };
+  }, []);
+  return (
+    <div style={{ width: 54, height: 36, flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center", gap: 2, opacity: 0.9 }}>
+      {Array.from({ length: BARS }, (_, i) =>
+        <div key={i} style={{ width: 4, borderRadius: 2, background: color, height: 4 + 32 * (levels[Math.abs(i - (BARS - 1) / 2)] ?? 0) }} />)}
+    </div>
+  );
+};
+
 const Sign: FC<{ of: CoachId; colors: Lane }> = ({ of, colors }) => of === "claude"
   ? <svg width="42" height="28" viewBox="0 0 18 12" shapeRendering="crispEdges" style={{ flexShrink: 0 }}>
     <path fill={colors.crab} stroke="none" fillRule="evenodd" d={crabPath({})} />
@@ -215,16 +235,12 @@ const Mascot: FC<{ coach: CoachId; place: string; mood: Mood; color: string; log
       display: "flex", flexDirection: centre ? "column" : right ? "row-reverse" : "row", alignItems: "center", gap: centre ? 2 : 10, maxWidth: "76%",
       color, fontSize: 22, fontWeight: 600, lineHeight: "30px",
     }}>
-      {coach === "claude" ? <Crab color={color} mood={mood} /> : <Logo path={LOGOS[coach]} color={logo} mood={mood} />}
-      {/* the microphone is on; it stands still, which costs the game no frames */}
-      {mood === "listening" && <div style={{
-        position: "absolute", width: 12, height: 12, borderRadius: 6, background: "#ff4d4d", boxShadow: "0 0 0 2px rgba(0,0,0,.5)",
-        ...(centre ? { right: `calc(50% + ${coach === "claude" ? 35 : 26}px)`, top: 12 } : right ? { right: -16, top: 12 } : { left: -16, top: 12 }),
-      }} />}
+      {mood === "listening" ? <Wave color={coach === "claude" ? color : logo} />
+        : coach === "claude" ? <Crab color={color} mood={mood} /> : <Logo path={LOGOS[coach]} color={logo} mood={mood} />}
       {low !== undefined && <div className={INK} style={{
         fontSize: 15, lineHeight: "18px", whiteSpace: "nowrap", opacity: 0.8, color: coach === "claude" ? color : logo,
         // at the top centre it hangs on the side, so that the sign stays in the middle
-        ...(centre ? { position: "absolute", left: `calc(50% + ${coach === "claude" ? 33 : 24}px)`, top: 9 } : {}),
+        ...(centre ? { position: "absolute", left: `calc(50% + ${coach === "claude" || mood === "listening" ? 33 : 24}px)`, top: 9 } : {}),
       }}>剩 {low}%</div>}
       {text && <div>{text}</div>}
     </div>
