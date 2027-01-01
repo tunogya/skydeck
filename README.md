@@ -78,6 +78,7 @@ npm test          # 单元测试；LIVE=1 会真正调用 Claude，LIVE=codex �
 - `main.py`：截图、按键、检测和调用 Claude 与 Codex
 - `src/guide.ts`：提问流程和状态
 - `src/Overlay.tsx`：画在游戏上的内容
+- `src/font.ts`：弹幕字体
 - `src/index.tsx`：快捷菜单
 
 欢迎提 issue 和 PR。改进请保持通用，不做针对单个游戏的专用模式。
@@ -96,4 +97,4 @@ npm test          # 单元测试；LIVE=1 会真正调用 Claude，LIVE=codex �
 
 代码使用 [BSD-3-Clause](LICENSE) 许可。
 
-Skydeck 是个人项目，与 Anthropic、OpenAI、Valve 及各游戏厂商无关。Claude 和小螃蟹形象归 Anthropic 所有，Codex 及其图标归 OpenAI 所有。图标的矢量文件来自 [Lobe Icons](https://github.com/lobehub/lobe-icons)（MIT）。概念图的底图是《杀戮尖塔 2》的游戏画面，归 Mega Crit 所有。
+Skydeck 是个人项目，与 Anthropic、OpenAI、Valve 及各游戏厂商无关。Claude 和小螃蟹形象归 Anthropic 所有，Codex 及其图标归 OpenAI 所有。图标的矢量文件来自 [Lobe Icons](https://github.com/lobehub/lobe-icons)（MIT）。弹幕字体是 atelierAnchor 的[得意黑](https://github.com/atelier-anchor/smiley-sans)，使用 SIL OFL 1.1 许可。概念图的底图是《杀戮尖塔 2》的游戏画面，归 Mega Crit 所有。

@@ -78,6 +78,7 @@ npm test          # unit tests; LIVE=1 really calls Claude, LIVE=codex calls Cod
 - `main.py`: screenshots, buttons, finding and calling Claude and Codex
 - `src/guide.ts`: the asking flow and state
 - `src/Overlay.tsx`: what is drawn on the game
+- `src/font.ts`: the font of the hints
 - `src/index.tsx`: the quick access menu
 
 Issues and pull requests are welcome. Please keep improvements general: no modes for a single game.
@@ -96,4 +97,4 @@ To release, run `npm version minor --no-git-tag-version` (or `patch`, `major`) i
 
 The code is under the [BSD-3-Clause](LICENSE) license.
 
-Skydeck is a personal project, not affiliated with Anthropic, OpenAI, Valve or any game company. Claude and the crab belong to Anthropic; Codex and its logo belong to OpenAI. The logo's vector file comes from [Lobe Icons](https://github.com/lobehub/lobe-icons) (MIT). The concept picture is based on a scene from Slay the Spire 2, which belongs to Mega Crit.
+Skydeck is a personal project, not affiliated with Anthropic, OpenAI, Valve or any game company. Claude and the crab belong to Anthropic; Codex and its logo belong to OpenAI. The logo's vector file comes from [Lobe Icons](https://github.com/lobehub/lobe-icons) (MIT). Hints are set in [Smiley Sans](https://github.com/atelier-anchor/smiley-sans) by atelierAnchor, under the SIL Open Font License 1.1. The concept picture is based on a scene from Slay the Spire 2, which belongs to Mega Crit.

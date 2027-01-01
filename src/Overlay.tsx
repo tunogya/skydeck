@@ -1,5 +1,6 @@
 import * as DeckyUI from "@decky/ui";
-import { FC, useEffect, useRef, useState } from "react";
+import { FC, useCallback, useEffect, useRef, useState } from "react";
+import { HINT_FONT, loadHintFont, PLAIN_FONT } from "./font";
 import { Area, CoachId, currentGame, guide, Mark, useGuide } from "./guide";
 
 // Steam's own hook that keeps its UI layer composited over the running game.
@@ -32,8 +33,6 @@ const Tick: FC = () => {
 };
 
 const YELLOW = "#ffd23f"; // for marks that come without a colour
-// Without a name SteamOS may pick the Korean variant, which draws some Chinese characters differently.
-const CHINESE = '"Noto Sans CJK SC", "Noto Sans SC", sans-serif';
 const EDGE = "rgba(0,0,0,.75)";
 const pct = (v: number) => `${v * 100}%`;
 const clamp = (v: number, lo: number, hi: number) => Math.min(Math.max(v, lo), hi);
@@ -153,8 +152,8 @@ const Caption: FC<{ text: string; color: string; edge: string }> = ({ text, colo
     // The whole lane counts as ours: the words move while a screenshot is being taken.
     <div className={INK} style={{ position: "absolute", left: 0, right: 0, top: "14%", height: 36 }}>
       <div ref={words} lang="zh-CN" style={{
-        position: "absolute", left: "100%", whiteSpace: "nowrap", fontFamily: CHINESE,
-        color, fontSize: 26, fontWeight: 500, lineHeight: "36px", WebkitTextStroke: `3px ${edge}d9`, paintOrder: "stroke fill",
+        position: "absolute", left: "100%", whiteSpace: "nowrap", fontFamily: HINT_FONT,
+        color, fontSize: 29, fontWeight: 400, lineHeight: "36px", WebkitTextStroke: `3px ${edge}d9`, paintOrder: "stroke fill",
       }}>
         {text}
       </div>
@@ -200,7 +199,7 @@ const Label: FC<{ x: number; y: number; text: string; color: string }> = ({ x, y
   <div className={INK} style={{
     position: "absolute", left: pct(clamp(x, 0.07, 0.93)), top: pct(clamp(y, 0.01, 0.93)),
     transform: "translateX(-50%)", padding: "2px 8px", borderRadius: 6, whiteSpace: "nowrap",
-    background: color, color: "#111", fontFamily: CHINESE, fontSize: 17, fontWeight: 700, lineHeight: "24px",
+    background: color, color: "#111", fontFamily: PLAIN_FONT, fontSize: 17, fontWeight: 700, lineHeight: "24px",
   }}>{text}</div>
 );
 
@@ -229,10 +228,14 @@ const Shape: FC<{ mark: Mark }> = ({ mark: { type, label, x1, y1, x2, y2, step, 
 export const Overlay: FC = () => {
   const { phase, hint, hintRead, run, marks, colors, looking, settings } = useGuide();
   const inGame = useInGame();
-  const root = useRef<HTMLDivElement>(null);
+  const root = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     guide.inkAreas = () => inkAreas(root.current);
     return () => { guide.inkAreas = () => []; };
+  }, []);
+  const attach = useCallback((el: HTMLDivElement | null) => {
+    root.current = el;
+    if (el) loadHintFont(el.ownerDocument);
   }, []);
   const atRest = inGame && !!settings?.crab_idle;
   const busy = phase === "thinking" || phase === "showing" || phase === "error";
@@ -246,7 +249,7 @@ export const Overlay: FC = () => {
   if (!atRest && !busy) return tick ? <Tick /> : null;
   // The screenshot for the coach is taken while "capturing": only the crab or logo may be on it.
   return (
-    <div id="skydeck-overlay" ref={root} style={{ position: "fixed", inset: 0, zIndex: 7002, pointerEvents: "none" }}>
+    <div id="skydeck-overlay" ref={attach} style={{ position: "fixed", inset: 0, zIndex: 7002, pointerEvents: "none" }}>
       <KeepComposited />
       {tick && <Tick />}
       {marks.map((mark, i) => <Shape key={i} mark={mark} />)}
