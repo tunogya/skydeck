@@ -84,6 +84,8 @@ const cancel = callable<[run: number], void>("cancel");
 export const getCoaches = callable<[], Coach[]>("get_coaches");
 export const getNotes = callable<[game: string], string>("get_notes");
 export const clearNotes = callable<[game: string], string>("clear_notes");
+/** One press instead of typing; the backend knows them by these names. */
+export const FOLLOW_UPS: Record<string, string> = { "/why": "为什么？", "/other": "还有别的办法吗？" };
 const LANE: Lane = { text: "#ffffff", edge: "#1c0f0a", crab: "#d97757", logo: "#ffffff" };
 const warmUp = callable<[game: string], Answer>("warm_up");
 const stopWorker = callable<[], void>("stop_worker");
@@ -285,7 +287,7 @@ export class Guide {
     this.lastAsked = Date.now();
     clearTimeout(this.hideTimer);
     const run = ++this.run;
-    this.question = question;
+    this.question = FOLLOW_UPS[question] ?? question;
     this.unnoted = [];
     // Our own drawing must be gone before the screenshot is taken.
     const wasVisible = this.state.phase !== "idle";

@@ -18,6 +18,7 @@ Skydeck is a [Decky Loader](https://decky.xyz) plugin. It is not built for one p
 - **Three AIs to choose from**: finds the Claude Code, Codex and Antigravity CLI that are installed and signed in on this Deck. Pick one as your coach.
 - **Several AIs commenting together**: once switched on, every question you ask by hand goes to every AI that is ready. Only the coach draws marks; the others each send a comment on a line of their own, with their icon in front.
 - **Typed questions**: ask something specific from the quick access menu, and the coach answers with the picture in view.
+- **One-press follow-ups**: after a hint, press “Why?” (为什么？) or “Is there another way?” (还有别的办法吗？) in the quick access menu instead of typing. Only the coach answers.
 - **Automatic guidance**: looks again when the picture has changed and settled, which suits turn-based games. Off by default. Skydeck turns it off when it detects that you switched games or quit.
 - **The language of the game**: comments, labels and notes are in the language on the game's screen. A picture without text keeps the language used so far in this game, or else that of Steam. A typed question is answered in the language you ask in. You can also fix one language in the settings.
 - **Replies kept in Steam notes**: comments slide by and are gone. To look back, open the game's Steam notes: there is one note called Skydeck. What is asked and said in the same fight or place reads on in one section; a new scene starts a new one. The newest scene is on top, and up to 20 are kept. Your own notes are left alone.

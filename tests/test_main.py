@@ -530,6 +530,23 @@ class Unit(unittest.TestCase):
                 await p._unload()
         asyncio.run(go())
 
+    def test_follow_up(self):
+        async def go():
+            p = main.Plugin(); await p._main()
+            try:
+                p.last_hint = ("G", "Defend first", main.time.monotonic())
+                for button in main.FOLLOW_UPS:
+                    text = p._question("G", button, 9, 9, "english")
+                    self.assertIn("Defend first", text)
+                    self.assertIn(main.FOLLOW_UPS[button], text)
+                    self.assertNotIn("The player asks", text)
+                with open("src/guide.ts") as f:
+                    menu = re.search(r"FOLLOW_UPS: .*", f.read())[0]
+                self.assertEqual(re.findall(r'"(/\w+)":', menu), list(main.FOLLOW_UPS))
+            finally:
+                await p._unload()
+        asyncio.run(go())
+
     def test_scene(self):
         self.assertEqual(main.parse_answer('{"hint": "x", "scene": " Act 1:\\n elite "}', 9, 9)["scene"], "Act 1: elite")
         self.assertEqual(main.parse_answer('{"hint": "x", "scene": 3}', 9, 9)["scene"], "")

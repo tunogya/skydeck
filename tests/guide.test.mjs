@@ -267,3 +267,16 @@ test("nothing is saved when Steam's notes can't be found or read, and a refused 
     assert.equal(saved.length, saves);
   }
 });
+
+test("a follow-up button sends its name and is noted in words", async t => {
+  const { guide, requests, noted } = setup(t, { get_settings: async () => ({ captions: false, steam_notes: true }) });
+  await nextTurn();
+  const asked = guide.askFromMenu("/why");
+  t.mock.timers.tick(700);
+  await nextTurn();
+  assert.equal(requests[0].question, "/why");
+  requests[0].resolve({ hint: "since it hits hard", scene: "Elite" });
+  await asked;
+  assert.equal(noted[0][3], "为什么？");
+  assert.equal(guide.state.words, true); // an answer in words, also with the captions off
+});
