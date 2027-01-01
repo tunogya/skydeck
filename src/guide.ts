@@ -10,6 +10,7 @@ export interface Mark {
   x1: number; y1: number; x2: number; y2: number;
   step?: number; // order to do things in
   color?: string; // fits the picture around it
+  do?: "tap" | "drag" | "drop"; // how the virtual mouse can carry the step out; a drag ends at the next step
 }
 export type CoachId = "claude" | "codex";
 export const NAMES: Record<CoachId, string> = { claude: "Claude", codex: "Codex" };
@@ -28,6 +29,7 @@ export interface Settings {
   codex_model: string; // empty: Codex's own default
   effort: string;
   hotkey: string;
+  act_key: string; // carries out the next step; "none": Skydeck never touches the game
   crab: string; // where it lives, such as "top-center"
   crab_idle: boolean;
   marks: boolean; // circles, boxes and numbers; these or the captions are always on
@@ -84,8 +86,9 @@ export interface State {
 
 const getSettings = callable<[], Settings>("get_settings");
 const setSetting = callable<[key: string, value: unknown, game: string], Settings>("set_setting");
-const analyze = callable<[game: string, question: string, auto: boolean, run: number, steamLang: string, noteTitle: string], Answer>("analyze");
+const analyze = callable<[game: string, question: string, auto: boolean, run: number, steamLang: string, noteTitle: string, canAct: boolean], Answer>("analyze");
 const look = callable<[covered: Area[]], Look>("look");
+const act = callable<[run: number, step: number, app: number], { error?: string; stale?: boolean; stopped?: boolean }>("act");
 const cancel = callable<[run: number], void>("cancel");
 export const getCoaches = callable<[], Coach[]>("get_coaches");
 export const getNotes = callable<[game: string], string>("get_notes");
@@ -101,6 +104,15 @@ const stopWorker = callable<[], void>("stop_worker");
 const currentGame = () => {
   const app = Router.MainRunningApp;
   return { id: app?.appid ?? 0, name: app?.display_name ?? "", shortcut: !!(app as { BIsShortcut?(): boolean } | undefined)?.BIsShortcut?.() };
+};
+// Steam's own numbers for what its store says about a game.
+const AGAINST_OTHERS = [8, 20, 36]; // has Valve's anti-cheat, MMO, online PvP
+/** Why the virtual mouse must stay off in this game, if so. Steam's list isn't documented, so without one the answer is no. */
+export const noActing = (id: number): string | undefined => {
+  const kinds = (globalThis as { appStore?: { GetAppOverviewByAppID(id: number): { store_category?: number[] } | null } })
+    .appStore?.GetAppOverviewByAppID(id)?.store_category;
+  if (!kinds?.length) return "Steam 没有说明这个游戏能不能联机对战";
+  return Array.from(kinds).some((k) => AGAINST_OTHERS.includes(k)) ? "这个游戏可以联机对战" : undefined;
 };
 /** Only for a game that shows no text: the coach otherwise reads the language off the screen. */
 const steamLanguage = async (): Promise<string> => {
@@ -138,6 +150,7 @@ export class Guide {
   private pressTimer?: ReturnType<typeof setTimeout>;
   private canAskOn = false;
   private answeredAt = 0;
+  private acting = false;
   private question = ""; // of the current run
   private unnoted?: Reply[]; // what the others said before the coach has named the scene; afterwards undefined
   private autoAnswer = false; // the answer on screen came from auto mode
@@ -159,6 +172,7 @@ export class Guide {
     addEventListener("second", this.onSecond);
     addEventListener("left", this.onLeft);
     addEventListener("button", this.onButton);
+    addEventListener("act", this.onAct);
     getSettings().then(this.apply).catch(console.error);
   }
 
@@ -172,6 +186,7 @@ export class Guide {
     removeEventListener("second", this.onSecond);
     removeEventListener("left", this.onLeft);
     removeEventListener("button", this.onButton);
+    removeEventListener("act", this.onAct);
     this.listeners.clear();
   }
 
@@ -299,6 +314,47 @@ export class Guide {
     else this.ask();
   };
 
+  /** One press, one step: the next one that the virtual mouse can do. */
+  private onAct = async () => {
+    const { game, settings, phase, marks, run, hint, lang, seconds } = this.state;
+    if (this.acting || this.asking || phase !== "showing" || !marks.length || this.syncGame()) return;
+    if ((settings?.act_key ?? "none") === "none") return;
+    const reason = noActing(game.id);
+    if (reason) return this.show("error", `不代为操作：${reason}`, [], undefined, 4);
+    const first = Math.min(...marks.map((m) => m.step ?? Infinity));
+    const mark = marks.find((m) => m.step === first);
+    if (!mark?.do || mark.do === "drop") {
+      this.show("error", "这一步请你自己来，做完再重新提问", marks, undefined, KEEP_SECONDS);
+      await sleep(3000);
+      if (this.current(run) && this.state.phase === "error") this.show("showing", hint, marks, seconds, KEEP_SECONDS, lang);
+      return;
+    }
+    this.acting = true;
+    clearTimeout(this.hideTimer);
+    try {
+      // Our own drawing would hide what the backend has to recognise.
+      this.set({ phase: "capturing", hintRead: true, hint: "", marks: [], voices: [] });
+      await sleep(200);
+      if (!this.current(run)) return;
+      const done = await act(run, first, game.id);
+      if (!this.current(run)) return;
+      if (done.error) return this.show("error", done.error, [], undefined, 5);
+      if (done.stopped) return this.dismiss();
+      if (done.stale) {
+        this.acting = false;
+        return void this.ask(); // the next press then does a step of the new answer
+      }
+      const rest = marks.filter((m) => m.step === undefined || m.step > (mark.do === "drag" ? first + 1 : first));
+      if (!rest.some((m) => m.step)) return this.dismiss();
+      this.show("showing", hint, rest, seconds, KEEP_SECONDS, lang);
+    } catch (e) {
+      console.error("[Skydeck]", e);
+      if (this.current(run)) this.show("error", "插件后端没有响应", [], undefined, 5);
+    } finally {
+      this.acting = false;
+    }
+  };
+
   private apply = (stored: Settings) => {
     this.stored = stored;
     this.set({ settings: { ...stored, ...stored.games?.[this.state.game.name] } });
@@ -317,7 +373,7 @@ export class Guide {
 
   dismiss = () => {
     this.noteAll();
-    if (this.pending?.run === this.run || this.state.others.length) cancel(this.run).catch(console.error);
+    if (this.pending?.run === this.run || this.state.others.length || this.acting) cancel(this.run).catch(console.error);
     this.run++;
     this.asking = false;
     clearTimeout(this.hideTimer);
@@ -360,7 +416,7 @@ export class Guide {
       const [language, title] = await Promise.all([steamLanguage(), this.noteTitle()]);
       if (!this.current(run)) return;
       this.screen = "same" as Screen; // changes while we wait
-      this.pending = { run, answer: analyze(this.state.game.name, question, auto, run, language, title) };
+      this.pending = { run, answer: analyze(this.state.game.name, question, auto, run, language, title, this.state.settings?.act_key !== "none" && !noActing(this.state.game.id)) };
       this.watchScreen(run, !again).catch(console.error);
       answer = await this.pending.answer;
     } catch (e) {
@@ -487,7 +543,7 @@ export class Guide {
     const timer = this.autoTimer;
     try {
       // An answer the player asked for stays until it is closed or times out.
-      if (!this.asking && (this.state.phase === "idle" || this.autoAnswer) && this.worthLooking()) await this.askIfChanged();
+      if (!this.asking && !this.acting && (this.state.phase === "idle" || this.autoAnswer) && this.worthLooking()) await this.askIfChanged();
     } catch (e) {
       console.error("[Skydeck]", e);
     }

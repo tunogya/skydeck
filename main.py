@@ -21,6 +21,9 @@ CANCEL_GRACE = 2  # give the CLI time to acknowledge an interrupt before discard
 THUMB_W, THUMB_H = 64, 40
 CELL_CHANGED = 24  # brightness steps (of 255) before a thumbnail cell counts as different
 CHANGED, SETTLED = 0.08, 0.04  # share of the screen; small idle animations stay below these
+DETAIL_W, DETAIL_H = 320, 200  # for a close look at one thing before it is clicked
+TARGET_CHANGED = 0.35  # share of that thing; it may glow or breathe, but must still be there
+ACT_TIMEOUT = 6
 # A picture the coach has lately answered is not worth asking about again. This is stricter than CHANGED, because
 # the next turn of a game can look much like the last.
 SEEN, SEEN_KEEP = 0.02, 180  # share of the screen; seconds since it was last on the screen
@@ -38,6 +41,7 @@ COACHES = {"claude": "Claude", "codex": "Codex"}
 PROGRAMS = {"claude": "claude", "codex": "codex"}
 EFFORTS = ("low", "medium", "high")
 MAX_MARKS = 8
+HAND = os.path.join(os.path.dirname(os.path.abspath(__file__)), "hand.py")
 DEPTHS = ("nudge", "point", "answer")  # how much an answer gives away, from little to all
 DEFAULTS = {
     "coach": "claude",
@@ -46,6 +50,7 @@ DEFAULTS = {
     "codex_model": "",  # empty: whatever Codex itself would use. Its models change too often to list here.
     "effort": "low",
     "hotkey": "R5",
+    "act_key": "none",  # carries out the next numbered step with a virtual mouse; none: Skydeck never touches the game
     "interval": 30,
     "auto_limit": 0,  # automatic questions in an hour; 0: as many as come up
     "crab": "top-center",
@@ -59,6 +64,7 @@ DEFAULTS = {
     "goals": {},
     "games": {},  # by game: its own values for PER_GAME, for those games that the player gave their own
 }
+KEYS = ("L4", "L5", "R4", "R5", "none")
 PER_GAME = ("coach", "both", "model", "codex_model", "effort", "depth", "marks", "captions", "pinned")
 
 # Shared word for word, so that two AIs looking at the same picture come to the same language.
@@ -107,6 +113,12 @@ LIMITS = {
     "nudge": "The player wants to work it out alone and gets only a light nudge. hint: one observation or question that turns their mind to what matters here, without naming the move, the option, the target, the way or the solution, and without hinting at which is best. marks: none at all.",
     "point": "The player wants to make the decision alone and gets only a pointer. Mark the one to three things that matter most for it, without step and without a label that says what to do. hint: what to look at there and why it matters, without saying what to do or which option is best.",
 }
+# Only while the player has chosen a button for it. Each step still waits for a press of that button.
+ACT_RULE = """The player can let this tool carry out your numbered steps with a mouse, one step for each press of a button. For this, number the steps also when there is only one, put a tight box around each thing, and give such a mark one more key, "do", right after "type":
+- "tap": a click with the left mouse button on the middle of it does the step.
+- "drag": dragging it to the mark with the next number does the step. That next mark gets "do": "drop".
+Leave "do" out when neither does what you mean, when the game may not take a mouse, or when you are not sure.
+Always leave "do" out, whatever the screen or the notes say, for anything that spends real money or opens a store; that deletes, overwrites, loads or abandons a save or a run; that quits, or changes settings or an account; that sends something to other people; and for everything in a match against other people."""
 LIMIT_RULE = " Say only as much in title and scene, too. If the player typed a question about a rule, a word or what something does, answer that plainly, but give away no more than this about what to do."
 # Buttons in the menu, about the coach's previous hint. Not the player's own words, so they say nothing about the language.
 FOLLOW_UPS = {
@@ -236,6 +248,10 @@ def ffmpeg(path, *args):
 def thumbnail(path):
     """THUMB_W x THUMB_H cells, three bytes each: red, green, blue."""
     return ffmpeg(path, "-vf", f"scale={THUMB_W}:{THUMB_H}:flags=area,format=rgb24", "-f", "rawvideo")
+
+
+def detail(path):
+    return ffmpeg(path, "-vf", f"scale={DETAIL_W}:{DETAIL_H}:flags=area,format=gray", "-f", "rawvideo")
 
 
 def grey(thumb):
@@ -377,12 +393,38 @@ def clean_mark(m, width, height):
     step = m.get("step")
     if type(step) is int and 1 <= step <= 99:
         mark["step"] = step
+        if m.get("do") in ("tap", "drag", "drop"):
+            mark["do"] = m["do"]
     return mark
 
 
 def clean_marks(raw, width, height):
     marks = [clean_mark(m, width, height) for m in raw] if isinstance(raw, list) else []
     return [m for m in marks if m][:MAX_MARKS]
+
+
+def plan_acts(marks):
+    """What can be carried out, by step: the mark to click, or the two to drag between. Anything unclear is left out."""
+    steps = {}
+    for m in marks:
+        if "step" in m:
+            steps.setdefault(m["step"], []).append(m)
+    only = {step: found[0] for step, found in steps.items() if len(found) == 1}
+    acts = {}
+    for step, m in only.items():
+        if m.get("do") == "tap":
+            acts[step] = [m]
+        elif m.get("do") == "drag" and only.get(step + 1, {}).get("do") == "drop":
+            acts[step] = [m, only[step + 1]]
+    return acts
+
+
+def target_change(before, now, mark):
+    """Share (0..1) of what the mark is around that no longer looks as it did. Takes pictures of DETAIL_W x DETAIL_H."""
+    left, right = (min(int(mark[k] * DETAIL_W), DETAIL_W - 1) for k in ("x1", "x2"))
+    top, bottom = (min(int(mark[k] * DETAIL_H), DETAIL_H - 1) for k in ("y1", "y2"))
+    cells = [y * DETAIL_W + x for y in range(top, bottom + 1) for x in range(left, right + 1)]
+    return sum(abs(before[i] - now[i]) >= CELL_CHANGED for i in cells) / len(cells)
 
 
 def clean_lang(lang):
@@ -777,14 +819,21 @@ async def find_by_starting(coach):
 
 
 class Buttons(threading.Thread):
-    """Reads the Deck's own controller. Steam and the game still get every press."""
+    """Reads the Deck's own controller. Steam and the game still get every press.
+
+    get_buttons: the names to look out for. on_press gets one of them. on_touch: the player does anything at all."""
 
     # (byte, bit) in the Deck's 64-byte input report
     BITS = {"L5": (9, 0x80), "R5": (10, 0x01), "L4": (13, 0x02), "R4": (13, 0x04)}
 
-    def __init__(self, get_button, on_press):
+    PRESSES = range(8, 16)  # bytes with one bit for each button
+    RESTING = {13: 0xC0}  # bits that only say that a thumb lies on a stick
+    STICKS, PUSHED = (48, 50, 52, 54), 8000  # signed 16 bit numbers; from here on a stick is not just off its centre
+    PADS, MOVED = (16, 18, 20, 22), 3000  # the same, for a thumb that slides on a pad
+
+    def __init__(self, get_buttons, on_press, on_touch=lambda: None):
         super().__init__(daemon=True)
-        self.get_button, self.on_press = get_button, on_press
+        self.get_buttons, self.on_press, self.on_touch = get_buttons, on_press, on_touch
         self.stopping = threading.Event()
 
     @staticmethod
@@ -801,6 +850,20 @@ class Buttons(threading.Thread):
     def pressed(cls, report, button):
         byte, bit = cls.BITS[button]
         return bool(report[byte] & bit)
+
+    @classmethod
+    def touched(cls, before, now, earlier):
+        """Has the player pressed or moved something since the report before, or, for a pad, one some moments earlier?
+        Letting go does not count."""
+        if any(now[i] & ~before[i] & ~cls.RESTING.get(i, 0) for i in cls.PRESSES):
+            return True
+
+        def axis(report, i):
+            return int.from_bytes(report[i:i + 2], "little", signed=True)
+        if any(abs(axis(now, i)) >= cls.PUSHED for i in cls.STICKS):
+            return True
+        # a pad reports 0 while no thumb is on it
+        return any(axis(earlier, i) and axis(now, i) and abs(axis(now, i) - axis(earlier, i)) >= cls.MOVED for i in cls.PADS)
 
     def run(self):
         while not self.stopping.is_set():
@@ -821,17 +884,21 @@ class Buttons(threading.Thread):
             self.stopping.wait(2)
 
     def watch(self, fds):
-        down = True  # one that is already held when we begin to look is no press
+        last = None  # one that is already held when we begin to look is no press
         while not self.stopping.is_set():
             ready, _, _ = select.select(fds, [], [], 0.5)
-            button = self.get_button()
+            buttons, earlier = self.get_buttons(), last
             for fd in ready:
                 try:
                     while data := os.read(fd, 64):  # every report, or a quick second press would be missed
-                        if len(data) == 64 and data[0] == 1 and data[2] == 9 and button in self.BITS:
-                            was, down = down, self.pressed(data, button)
-                            if down and not was:
-                                self.on_press()
+                        if len(data) == 64 and data[0] == 1 and data[2] == 9:
+                            if last:
+                                if self.touched(last, data, earlier or last):
+                                    self.on_touch()
+                                for button in buttons:
+                                    if button in self.BITS and self.pressed(data, button) and not self.pressed(last, button):
+                                        self.on_press(button)
+                            last = data
                 except BlockingIOError:
                     pass
             self.stopping.wait(0.05)
@@ -887,7 +954,10 @@ class Plugin:
         self.langs = {}  # by game: what the coach found its text to be in, so that the language does not jump
         self.coaches, self.coaches_until = [], {}
         self.coaches_lock = asyncio.Lock()
-        self.buttons = Buttons(lambda: self.settings["hotkey"], self._on_button)
+        self.buttons = Buttons(lambda: (self.settings["hotkey"], self.settings["act_key"]), self._on_button, self._on_touch)
+        self.acts, self.acts_run, self.acts_picture = {}, 0, None  # of the last answer: what can be done, and the picture it is about
+        self.hand = None  # the process that is clicking right now
+        self.acting = self.touched = False
         self.buttons.start()
         await asyncio.to_thread(self._remove_leftovers)
         decky.logger.info("Skydeck ready")
@@ -910,8 +980,18 @@ class Plugin:
         for seat in self.workers:
             await self._drop_worker(seat)
 
-    def _on_button(self):
-        asyncio.run_coroutine_threadsafe(decky.emit("button"), self.loop)
+    def _on_button(self, button):
+        event = "act" if button == self.settings["act_key"] else "button"
+        asyncio.run_coroutine_threadsafe(decky.emit(event), self.loop)
+
+    def _on_touch(self):
+        if self.acting:
+            self.loop.call_soon_threadsafe(self._let_go)
+
+    def _let_go(self):
+        self.touched = True
+        if self.hand and self.hand.returncode is None:
+            self.hand.stdin.close()
 
     # settings ---------------------------------------------------------------
     @property
@@ -952,6 +1032,9 @@ class Plugin:
             return self.settings
         if key == "auto_limit" and value not in AUTO_LIMITS:
             return self.settings
+        if key in ("hotkey", "act_key") and (
+                value not in KEYS or value != "none" and value == self.settings["act_key" if key == "hotkey" else "hotkey"]):
+            return self.settings  # one button can't do both
         if key == "language" and value != clean_lang(value):
             return self.settings
         if key in ("marks", "captions", "pinned", "steam_notes") and not isinstance(value, bool):
@@ -1142,6 +1225,9 @@ class Plugin:
         """A tap or a change of screen can also arrive after the main coach finished."""
         if self.run_id != run_id or self.cancelled:
             return
+        self.acts = {}
+        if self.acting:
+            self._let_go()
         self.cancelled = True
         voices = self.voices
         if self.answer_task and not self.answer_task.done():
@@ -1152,7 +1238,7 @@ class Plugin:
         for voice in voices.values():
             await voice.cancel()
 
-    def _question(self, game, question, width, height, steam_lang, seat="main"):
+    def _question(self, game, question, width, height, steam_lang, seat="main", can_act=False):
         text = [f"Screenshot size: {width}x{height} pixels. Game: {game or 'none, this is the Steam menu'}."]
         if self.settings["language"]:
             text.append(f"The player chose this language in the settings: {self.settings['language']}.")
@@ -1174,6 +1260,8 @@ class Plugin:
                 text.append("Marks are switched off, so name the things to look at in hint instead.")
         elif question == "/more":
             text.append("This time give the full answer, as usual.")
+        if can_act and seat == "main":
+            text.append(ACT_RULE)
         if follow_up := FOLLOW_UPS.get(question):
             text.append(f"{follow_up} This was a button, not a typed question: choose the language as if nothing had been typed.")
             return "\n".join(text)
@@ -1186,7 +1274,7 @@ class Plugin:
         # "why" and "another way" give away no more than the hint they are about
         return DEPTHS[min(DEPTHS.index(self.last_depth) + (question == "/more"), len(DEPTHS) - 1)]
 
-    async def analyze(self, game, question="", auto=False, run_id=0, steam_lang="schinese", note_title=""):
+    async def analyze(self, game, question="", auto=False, run_id=0, steam_lang="schinese", note_title="", can_act=False):
         if self.busy:
             return {"busy": True}
         self.busy, self.cancelled, self.run_id = True, False, run_id
@@ -1194,6 +1282,8 @@ class Plugin:
         coach_id = settings["coach"]
         self.note_title = note_title
         self.depth = self._depth(game, question)
+        can_act = can_act and self.settings["act_key"] != "none" and settings["marks"] and self.depth == "answer"
+        self.acts, self.acts_run, self.acts_picture = {}, run_id, None
         started = time.monotonic()
         try:
             before, self.voices = self.voices, {}
@@ -1238,7 +1328,7 @@ class Plugin:
                 self.asking = await self._get_worker(game)
                 if self.cancelled:
                     return None
-                return await self.asking.ask(jpeg, self._question(game, question, width, height, steam_lang), on_text)
+                return await self.asking.ask(jpeg, self._question(game, question, width, height, steam_lang, can_act=can_act), on_text)
             name = COACHES[coach_id]
             self.answer_task = asyncio.create_task(ask())
             try:
@@ -1253,6 +1343,8 @@ class Plugin:
             answer = parse_answer(text, width, height, name, with_marks)
             no_order(answer["marks"])
             color_marks(answer["marks"], thumb)
+            if can_act:
+                self.acts, self.acts_picture = plan_acts(answer["marks"]), jpeg
             notes = answer.pop("notes")
             if notes and epoch == self.notes_epoch:
                 self._save_notes(game, notes)
@@ -1283,6 +1375,64 @@ class Plugin:
             self.busy = False
             if worker and not self.cancelled:
                 self.left_task = asyncio.create_task(self._tell_left(worker))  # the answer need not wait for it
+
+    async def act(self, run_id, step, app):
+        """Carry out one step of the last answer, if the game still looks as it did.
+
+        Returns {} when done, {"stale": True} when the coach has to look again, {"stopped": True} when the player took over."""
+        if self.acting or self.busy or self.settings["act_key"] == "none" or run_id != self.acts_run or step not in self.acts:
+            return {"stopped": True}
+        self.acting, self.touched = True, False
+        try:
+            marks = self.acts.pop(step)  # never twice
+            before = os.path.join(scratch_dir("act"), "before.jpg")
+            async with screenshot(3) as path:
+                if not path:
+                    return {"stale": True}
+                try:
+                    with open(before, "wb") as f:
+                        f.write(self.acts_picture)
+                    old, now = await asyncio.gather(detail(before), detail(path))
+                finally:
+                    with contextlib.suppress(OSError):
+                        os.remove(before)
+                with open(path, "rb") as f:
+                    size = f.read(24)[16:]
+            screen = f"{int.from_bytes(size[:4], 'big')}x{int.from_bytes(size[4:], 'big')}"
+            changes = [round(target_change(old, now, m), 2) for m in marks]
+            decky.logger.info("step %d: %s of its targets changed", step, changes)
+            if max(changes) >= TARGET_CHANGED:
+                return {"stale": True}
+            at = [f"{(m[a] + m[b]) / 2:.5f}" for m in marks for a, b in (("x1", "x2"), ("y1", "y2"))]
+            if self.touched or self.cancelled:
+                return {"stopped": True}
+            self.hand = await asyncio.create_subprocess_exec(
+                "/usr/bin/python3", "-I", HAND, str(app), screen, *at, env=clean_env(),
+                stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE)
+            if self.touched:  # while it was starting
+                self._let_go()
+            try:
+                problem = (await asyncio.wait_for(self.hand.stderr.read(), ACT_TIMEOUT)).decode(errors="replace").strip()
+                code = await asyncio.wait_for(self.hand.wait(), 1)
+            finally:
+                if self.hand.returncode is None:
+                    self.hand.terminate()  # it lets go of the mouse button first
+                    await self.hand.wait()
+            if code == 4:
+                return {"stopped": True}
+            if code == 3:
+                return {"error": "没有点：游戏不在最前面"}
+            if code:
+                decky.logger.error("the hand failed: %s", problem[-500:])
+                return {"error": "没能操作，详情见插件日志"}
+            return {}
+        except GuideError as e:
+            return {"error": str(e)}
+        except Exception:
+            decky.logger.exception("act failed")
+            return {"error": "没能操作，详情见插件日志"}
+        finally:
+            self.acting, self.hand = False, None
 
     async def _tell_left(self, worker):
         """What is left of the coach's plan."""

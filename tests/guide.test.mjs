@@ -13,11 +13,11 @@ const outputText = compile("guide"), notesText = compile("steamNotes");
 
 function setup(t, overrides = {}) {
   t.mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"], now: 1e12 });
-  const router = { MainRunningApp: { appid: 1, display_name: "Game" } };
+  const router = { MainRunningApp: { appid: 1, display_name: "Game" }, kinds: [2, 38] };
   const requests = [], cancelled = [], events = {}, noted = [];
   const rpc = {
     get_settings: async () => ({ captions: true }),
-    analyze: (game, question, auto, run, language, title) => new Promise(resolve => requests.push({ game, question, auto, run, title, resolve })),
+    analyze: (game, question, auto, run, language, title, canAct) => new Promise(resolve => requests.push({ game, question, auto, run, title, canAct, resolve })),
     cancel: async run => cancelled.push(run),
     warm_up: async () => {},
     stop_worker: async () => {},
@@ -37,6 +37,7 @@ function setup(t, overrides = {}) {
   const exports = {};
   runInNewContext(outputText, {
     exports, require: name => modules[name], console, setTimeout, clearTimeout, setInterval, clearInterval,
+    appStore: { GetAppOverviewByAppID: () => ({ store_category: router.kinds }) },
     Date, SteamClient: { Settings: { GetCurrentLanguage: async () => "english" } },
   });
   const guide = exports.guide;
@@ -452,4 +453,76 @@ test("automatic guidance pauses at the hourly limit and when the plan runs low",
   assert.deepEqual([requests.length, guide.state.paused.why, guide.state.paused.until], [4, "plan", soon * 1000]);
   await pass(t, 50);
   assert.equal(requests.length, 5);
+});
+
+const settle = async (t, ms = 0) => { for (let i = 0; i < 5; i++) await nextTurn(); if (ms) { t.mock.timers.tick(ms); await settle(t); } };
+const PLAN = [{ step: 1, do: "drag" }, { step: 2, do: "drop" }, { step: 3, do: "tap" }, { step: 4 }];
+async function withPlan(t, act, settings = {}) {
+  const acted = [];
+  const all = setup(t, {
+    get_settings: async () => ({ captions: true, act_key: "R4", ...settings }),
+    act: async (...args) => { acted.push(args); return act(); },
+  });
+  await settle(t);
+  all.events.button();
+  await settle(t);
+  all.requests[0].resolve({ hint: "x", marks: PLAN });
+  await settle(t);
+  const press = async () => { all.events.act(); await settle(t, 200); };
+  return { ...all, acted, press };
+}
+
+test("each press carries out one step, and a step for the player is left to them", async t => {
+  const { guide, requests, acted, press } = await withPlan(t, () => ({}));
+  assert.equal(requests[0].canAct, true);
+  await press();
+  assert.deepEqual(acted, [[1, 1, 1]]);
+  assert.deepEqual(Array.from(guide.state.marks, m => m.step), [3, 4]);
+  await press();
+  assert.deepEqual(acted[1], [1, 3, 1]);
+  await press();
+  assert.equal(acted.length, 2);
+  assert.match(guide.state.hint, /自己来/);
+  await settle(t, 3000);
+  assert.equal(guide.state.phase, "showing");
+  assert.equal(guide.state.marks.length, 1);
+});
+
+test("a changed picture is asked about again instead of clicked", async t => {
+  const { requests, acted, press } = await withPlan(t, () => ({ stale: true }));
+  await press(); await settle(t, 200);
+  assert.equal(acted.length, 1);
+  assert.equal(requests.length, 2);
+});
+
+test("taking over ends the plan", async t => {
+  const { guide, acted, press } = await withPlan(t, () => ({ stopped: true }));
+  await press(); await press();
+  assert.equal(acted.length, 1);
+  assert.equal(guide.state.phase, "idle");
+});
+
+test("the hotkey stops a step that is under way", async t => {
+  let end;
+  const { guide, cancelled, events, press } = await withPlan(t, () => new Promise(r => { end = r; }));
+  await press();
+  t.mock.timers.tick(1000); events.button();
+  assert.deepEqual(cancelled, [1]);
+  end({});
+  await settle(t);
+  assert.equal(guide.state.phase, "idle");
+  assert.equal(guide.state.marks.length, 0);
+});
+
+test("nothing is done without the key, against others, or when Steam does not say", async t => {
+  const off = await withPlan(t, () => ({}), { act_key: "none" });
+  await off.press();
+  assert.equal(off.requests[0].canAct, false);
+  for (const kinds of [[2, 36], [8], [20], [], undefined]) {
+    off.guide.state = { ...off.guide.state, phase: "showing", marks: PLAN, settings: { act_key: "R4" } };
+    off.router.kinds = kinds;
+    await off.press();
+    assert.match(off.guide.state.hint, /不代为操作/);
+  }
+  assert.equal(off.acted.length, 0);
 });

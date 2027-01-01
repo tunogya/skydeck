@@ -4,7 +4,7 @@ import { FC, useEffect, useRef, useState } from "react";
 import { FaMapSigns } from "react-icons/fa";
 import { version } from "../package.json";
 import { copyText } from "./clipboard";
-import { Coach, CoachId, FOLLOW_UPS, followUps, getCoaches, getNotes, guide, NAMES, State, useGuide } from "./guide";
+import { Coach, CoachId, FOLLOW_UPS, followUps, getCoaches, getNotes, guide, NAMES, noActing, State, useGuide } from "./guide";
 import { canDrawOverGames, Overlay } from "./Overlay";
 
 const MODELS = [
@@ -52,6 +52,8 @@ const pauseText = ({ why, until }: NonNullable<State["paused"]>) => {
   return `已暂停：${why === "plan" ? "主教练的用量剩得不多，留给你手动提问" : "这一小时的自动提问次数用完了"}${when ? `，${when} 恢复` : ""}`;
 };
 const HOTKEYS = [...["L4", "L5", "R4", "R5"].map((b) => ({ data: b, label: b })), { data: "none", label: "关闭" }];
+/** One button can't both ask and act. */
+const keysBut = (taken: string) => HOTKEYS.filter((k) => k.data === "none" || k.data !== taken);
 
 const UPDATE_URL = "https://github.com/tunogya/skydeck/releases/latest/download/skydeck.zip";
 
@@ -200,8 +202,14 @@ const GamePanel: FC<{ state: State }> = ({ state }) => {
           onChange={(o) => guide.save("language", o.data)} />
       </PanelSectionRow>
       <PanelSectionRow>
-        <DropdownItem label="快捷键" description="按一下提问，再按一下取消或关闭，连按两下追问“为什么？”或再多说一点" rgOptions={HOTKEYS} selectedOption={settings.hotkey}
+        <DropdownItem label="快捷键" description="按一下提问，再按一下取消或关闭，连按两下追问“为什么？”或再多说一点" rgOptions={keysBut(settings.act_key)} selectedOption={settings.hotkey}
           onChange={(o) => guide.save("hotkey", o.data)} />
+      </PanelSectionRow>
+      <PanelSectionRow>
+        <DropdownItem label="执行键（试验）" rgOptions={keysBut(settings.hotkey)} selectedOption={settings.act_key}
+          description={game && settings.act_key !== "none" && noActing(state.game.id) ? `这个游戏里不会代为操作：${noActing(state.game.id)}`
+            : "按一下，Skydeck 就用鼠标替你做编号最小的那一步。你碰任何按键就停下。AI 可能点错，只用于能用鼠标玩的单机游戏"}
+          onChange={(o) => guide.save("act_key", o.data)} />
       </PanelSectionRow>
       <PanelSectionRow>
         <DropdownItem label="Agent 的位置" rgOptions={PLACES} selectedOption={settings.crab}

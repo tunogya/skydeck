@@ -28,7 +28,9 @@ Skydeck is a [Decky Loader](https://decky.xyz) plugin. It is not built for one p
 - **Status icon**: the coach's icon sits translucent at the edge of the screen, at the top centre by default. Claude is a crab: walking means thinking, red means something went wrong. Codex has its own logo, which brightens and fades while thinking. If something goes wrong, the reason is written by the icon.
 - **Running low**: when 25% or less of the coach's allowance is left, small text beside the icon says how much.
 
-The plugin only looks at the picture. It does not touch the game's process or play for you.
+- **Playing a step for you (experimental, off by default)**: choose an act button in the settings. When marks are numbered 1, 2, 3, one press of it makes Skydeck do the next step with a virtual mouse: a click or a drag. One press, one step. Only for single-player games that can be played with a mouse.
+
+The plugin only looks at the picture and never touches the game's process. Unless you choose an act button, it does not operate the game.
 
 ## Requirements
 
@@ -87,6 +89,7 @@ The menu is in Chinese, so each setting is listed with its name there.
 | Model (模型) | Opus 5.6 for Claude | Codex starts with its own default model |
 | My goal in this game (我在这个游戏里的目标) | Empty | Kept for each game; shown while a game is running |
 | Button (快捷键) | R5 | Or L4, L5, R4, or off (关闭) |
+| Act button, experimental (执行键（试验）) | Off | Does the step with the lowest number for you. L4, L5, R4 or R5, but not the same as the button above |
 | Agent's place (Agent 的位置) | Top centre | Where the icon sits: also the middle left and the four corners |
 | Always show the agent (一直显示 Agent) | On | When off, the icon appears only while working |
 | Thinking effort (思考强度) | Fast (快速) | For sums or planning choose careful (仔细) or deep (深入): more accurate, but slower and uses more |
@@ -103,6 +106,15 @@ The menu is in Chinese, so each setting is listed with its name there.
 - Local screenshots are deleted after use. The AI's game memory and the settings are kept on the Deck. They are sent only with a look, and only those of the current game.
 - The AIs' replies and the questions you type are written to the game's Steam notes, which Steam syncs to your Steam Cloud. You can switch this off in the settings.
 - Automatic guidance compares pictures on the Deck and asks only after a change. It skips empty screens and pictures answered in the last three minutes, but it still keeps using your allowance. With 10% or less of the coach's plan left it pauses, to keep the rest for your own questions.
+
+## Playing a step for you (experimental)
+
+- One press of the act button does one step. The AI cannot go on by itself, not in automatic guidance either.
+- Skydeck looks at the screen again first. If the target has changed, it asks anew instead of clicking. It does not click while a Steam menu is in front.
+- Press any button, push a stick or slide on a pad while it acts, and it lets go at once. Touching the screen does not stop it.
+- The AI can only choose between a click and a drag. It is told to leave alone anything that spends money, deletes or overwrites a save, quits, changes settings or sends something to others. It can misread the screen, so look at what it marked before you press.
+- It never acts in games that Steam lists with online PvP or anti-cheat, nor in those Steam says nothing about, such as non-Steam games you added.
+- It uses the virtual mouse built into the Deck's Gaming Mode. That needs no administrator rights and adds no second controller.
 
 ## Known limits
 

@@ -620,7 +620,7 @@ class Unit(unittest.TestCase):
         seen = []
         out, into = os.pipe()
         os.set_blocking(out, False)
-        buttons = main.Buttons(lambda: "R5", lambda: seen.append(1))
+        buttons = main.Buttons(lambda: ("R5", "L4"), seen.append)
         for down in (1, 1, 0, 1, 1, 1, 0, 1, 0):
             os.write(into, report(down))
         buttons.stopping.wait = lambda _=None: buttons.stopping.set()  # one round
@@ -628,7 +628,79 @@ class Unit(unittest.TestCase):
             buttons.watch([out])
         finally:
             os.close(out); os.close(into)
-        self.assertEqual(len(seen), 2)
+        self.assertEqual(seen, ["R5", "R5"])
+
+    def test_player_takes_over(self):
+        """Whatever the player does counts, but not letting go, nor thumbs that rest on the sticks or a pad."""
+        def report(**at):
+            r = bytearray(64); r[0], r[2] = 1, 9
+            for where, value in at.items():
+                i = int(where[1:])
+                r[i:i + 2] = value.to_bytes(2, "little", signed=True)
+            return bytes(r)
+        rest = report(b16=500, b48=300)
+        t = main.Buttons.touched
+        self.assertTrue(t(rest, report(b16=500, b8=1), rest))
+        self.assertTrue(t(rest, report(b50=-20000), rest))
+        self.assertTrue(t(rest, report(b16=5000), rest))
+        for calm in (report(b16=700, b48=-900), report(b13=0xC0), report()):
+            self.assertFalse(t(rest, calm, rest))
+        self.assertFalse(t(report(b8=1), report(), report(b8=1)))
+
+    def test_plan_acts(self):
+        def plan(*marks):
+            raw = [{"type": "box", "x1": 0, "y1": 0, "x2": 9, "y2": 9, **m} for m in marks]
+            return {k: len(v) for k, v in main.plan_acts(main.clean_marks(raw, 10, 10)).items()}
+        self.assertEqual(plan({"step": 1, "do": "drag"}, {"step": 2, "do": "drop"}, {"step": 3, "do": "tap"}), {1: 2, 3: 1})
+        for unclear in ([{"do": "tap"}], [{"step": 1}], [{"step": 1, "do": "rm -rf"}], [{"step": 1, "do": ["tap"]}], [{"step": 1, "do": "drag"}],
+                        [{"step": 1, "do": "drag"}, {"step": 2, "do": "tap"}, {"step": 2, "do": "drop"}],
+                        [{"step": 1, "do": "tap"}, {"step": 1, "do": "tap"}]):
+            self.assertEqual(plan(*unclear), {})
+
+    def test_act(self):
+        """One step per press, never twice, and only on a target that still looks the same."""
+        w, h = main.DETAIL_W, main.DETAIL_H
+        old, now = bytes(w * h), bytearray(w * h)
+        for y in range(h // 2, h):
+            now[y * w:(y + 1) * w] = bytes([200]) * w  # the lower half changed
+        mark = lambda y1, y2: {"x1": .4, "x2": .6, "y1": y1, "y2": y2}
+        folder = tempfile.mkdtemp()
+        with open(folder + "/shot.png", "wb") as f:
+            f.write(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR" + (1280).to_bytes(4, "big") + (800).to_bytes(4, "big"))
+
+        @main.contextlib.asynccontextmanager
+        async def shot(wait):
+            yield folder + "/shot.png"
+
+        async def detail(path):
+            return bytes(now) if path.endswith("png") else old
+
+        async def go(script, *steps, key="R4", during=None):
+            with open(folder + "/hand.py", "w") as f:
+                f.write(f"import sys; open({folder + '/args'!r}, 'a').write(' '.join(sys.argv[1:]) + '|')\n" + script)
+            p = main.Plugin(); await p._main()
+            try:
+                p.settings = {**main.DEFAULTS, "act_key": key}
+                p.acts_run, p.acts_picture = 5, b"jpeg"
+                p.acts = {1: [mark(.1, .2)], 2: [mark(.1, .3), mark(.3, .4)], 3: [mark(.7, .9)]}
+                if during:
+                    p.loop.call_later(.5, lambda: during(p))
+                return [await p.act(run, step, 7) for run, step in steps]
+            finally:
+                await p._unload()
+        with patch.object(main, "screenshot", shot), patch.object(main, "detail", detail), patch.object(main, "HAND", folder + "/hand.py"):
+            stopped = {"stopped": True}
+            self.assertEqual(asyncio.run(go("", (5, 1), (5, 1), (4, 2), (5, 9), (5, 2), (5, 3))),
+                             [{}, stopped, stopped, stopped, {}, {"stale": True}])
+            with open(folder + "/args") as f:
+                self.assertEqual(f.read(), "7 1280x800 0.50000 0.15000|7 1280x800 0.50000 0.20000 0.50000 0.35000|")
+            self.assertEqual(asyncio.run(go("", (5, 1), key="none")), [stopped])
+            self.assertIn("最前面", asyncio.run(go("sys.exit(3)", (5, 1)))[0]["error"])
+            self.assertIn("日志", asyncio.run(go("sys.exit('no libei')", (5, 1)))[0]["error"])
+            wait = "sys.stdin.read(); sys.exit(4)"  # ends only when told to
+            self.assertEqual(asyncio.run(go(wait, (5, 1), during=lambda p: p._on_touch())), [stopped])
+            with patch.object(main, "ACT_TIMEOUT", .5):
+                self.assertIn("日志", asyncio.run(go(wait, (5, 1)))[0]["error"])
 
     def test_dropped_features_leave_nothing(self):
         """Files and settings of voice and Antigravity go; the player's own data stays."""
@@ -652,8 +724,10 @@ class Unit(unittest.TestCase):
         async def go():
             p = main.Plugin(); p.settings = dict(main.DEFAULTS)
             await p.set_setting("model", "evil"); await p.set_setting("effort", "evil"); await p.set_setting("x", 1); await p.set_setting("auto_limit", 7); await p.set_setting("coach", "evil"); await p.set_setting("interval", 20)
+            await p.set_setting("act_key", "L4"); await p.set_setting("act_key", "R5"); await p.set_setting("act_key", "A")
             return p._load()
         got = asyncio.run(go())
+        self.assertEqual(got["act_key"], "L4")
         self.assertEqual((got["interval"], got["model"], got["effort"], got["coach"], "x" in got), (20, main.MODELS[0], "low", "claude", False))
 
     def test_settings_of_one_game(self):

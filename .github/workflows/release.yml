@@ -19,6 +19,7 @@ jobs:
         with:
           node-version: 24
       - run: npm ci --legacy-peer-deps
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq libei1 libeis1 xvfb  # for tests/test_hand.py
       - run: npm run check
       - run: npm test
       - run: ./package.sh
