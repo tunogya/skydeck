@@ -14,12 +14,12 @@ Skydeck is a [Decky Loader](https://decky.xyz) plugin. It is not built for one p
 
 ## What it does
 
-- **Advice from the screen**: hold R5 and the coach looks at the current picture. The advice slides across once, like a livestream comment. Circles, boxes and step numbers stay until you tap R5, for two minutes at most. Marks without a number go away when the picture changes.
+- **Advice from the screen**: press R5 and the coach looks at the current picture. The advice slides across once, like a livestream comment. Circles, boxes and step numbers stay until you press R5 again, for two minutes at most. Marks without a number go away when the picture changes.
 - **Three AIs to choose from**: finds the Claude Code, Codex and Antigravity CLI that are installed and signed in on this Deck. Pick one as your coach.
 - **Several AIs commenting together**: once switched on, every question you ask by hand goes to every AI that is ready. Only the coach draws marks; the others each send a comment on a line of their own, with their icon in front.
 - **Typed questions**: ask something specific from the quick access menu, and the coach answers with the picture in view.
-- **No spoilers**: if you want to work things out yourself, set the hint depth to a light nudge or to pointing only. Tap R5 twice to hear a bit more, up to the full answer.
-- **One-press follow-ups**: after a hint, tap R5 twice to ask “why?”. The quick access menu also has “Is there another way?” (还有别的办法吗？). Only the coach answers.
+- **No spoilers**: if you want to work things out yourself, set the hint depth to a light nudge or to pointing only. Press R5 twice quickly to hear a bit more, up to the full answer.
+- **One-press follow-ups**: after a hint, press R5 twice quickly to ask “why?”. The quick access menu also has “Is there another way?” (还有别的办法吗？). Only the coach answers.
 - **Automatic guidance**: looks again when the picture has changed and settled, which suits turn-based games. Off by default. Skydeck turns it off when it detects that you switched games or quit.
 - **The language of the game**: comments, labels and notes are in the language on the game's screen. A picture without text keeps the language used so far in this game, or else that of Steam. A typed question is answered in the language you ask in. You can also fix one language in the settings.
 - **Replies kept in Steam notes**: comments slide by and are gone. To look back, open the game's Steam notes: everything from one run or chapter is in one note, and the coach gives it a title, such as the character and build; a new run or chapter starts a new note. What is asked and said in the same fight or place reads on in one section; a new scene starts a new one. The newest scene is on top, and up to 20 are kept in each note. You can rename the notes. Your own notes are left alone.
@@ -63,9 +63,9 @@ That address always points to the newest version. You can also download `skydeck
 
 | Input | What happens |
 | --- | --- |
-| Hold R5 | Look at the current picture |
-| Tap R5 | Cancel the current analysis and clear the advice and marks. Hold again to ask right away. |
-| Tap R5 twice | Ask “why?” about the last hint, or first hear a bit more of it if something was held back, if it is less than 10 minutes old |
+| Press R5 | Look at the current picture |
+| Press R5 again | Cancel the current analysis, or clear the advice and marks. The next press asks anew |
+| Press R5 twice quickly | Ask “why?” about the last hint, or first hear a bit more of it if something was held back, if it is less than 10 minutes old |
 | Skydeck in the quick access menu | Ask a question, switch automatic guidance, reread the last advice, change settings |
 
 The game receives R5 too. If that clashes, choose another button in the settings.
@@ -80,7 +80,7 @@ The menu is in Chinese, so each setting is listed with its name there.
 | Hint depth (提示深度) | Full answer (直接给答案) | A light nudge (轻微提示) says what to think about, pointing only (只圈出关键) shows where to look; neither says what to do. The other AIs keep to it too |
 | Marks (圈注) | On | Without marks, the comment says everything in words |
 | Comments (弹幕) | On | Without comments you only get marks, except when there is nothing to mark or you typed a question. Marks or comments: one always stays on |
-| Pinned comments (固定弹幕) | Off | Comments stand still near the top until you tap R5, ask again, or two minutes have passed. In automatic guidance they also close when the picture changes |
+| Pinned comments (固定弹幕) | Off | Comments stand still near the top until you press R5, ask again, or two minutes have passed. In automatic guidance they also close when the picture changes |
 | Replies in Steam notes (回复写进 Steam 笔记) | On | One note for each run or chapter, titled by the coach, synced by Steam Cloud. Switching it off keeps the note that is there |
 | Answer language (回答语言) | That of the game (跟随游戏) | Once chosen, comments, labels and notes always use it; names on the screen stay as written |
 | Several AIs commenting together (多个 AI 一起发弹幕) | Off | Uses the allowance of each. Shown only when at least two AIs are ready and comments are on |

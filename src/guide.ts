@@ -90,7 +90,7 @@ export const getNotes = callable<[game: string], string>("get_notes");
 const clearMemory = callable<[game: string], string>("clear_notes");
 /** One press instead of typing; the backend knows them by these names. */
 export const FOLLOW_UPS: Record<string, string> = { "/more": "再多说一点", "/why": "为什么？", "/other": "还有别的办法吗？" };
-/** Those that fit the last hint, the one for two taps first: more of it as long as something is held back, then why. */
+/** Those that fit the last hint, the one for two presses first: more of it as long as something is held back, then why. */
 export const followUps = ({ lastDepth }: State) => Object.keys(FOLLOW_UPS).filter((id) => id !== "/more" || (lastDepth ?? "answer") !== "answer");
 const LANE: Lane = { text: "#ffffff", edge: "#1c0f0a", crab: "#d97757", logo: "#ffffff" };
 const warmUp = callable<[game: string], Answer>("warm_up");
@@ -110,8 +110,8 @@ const steamLanguage = async (): Promise<string> => {
 };
 const KEEP_SECONDS = 120; // marks stay while the player acts on them; a tap closes them sooner
 const TITLE_MS = 1500; // the answer matters more than the title of a note
-const TWICE_MS = 500; // between two taps
-const ASK_ON_MS = 10 * 60_000; // later, two taps are more likely meant for the game
+const TWICE_MS = 400; // between two presses
+const ASK_ON_MS = 10 * 60_000; // later, two presses are more likely meant for the game
 const LOOK_MS = 2000; // pause between two looks at the screen
 const MOVING_MS = 8000; // when the picture never settles, ask anyway after this long
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -127,7 +127,9 @@ export class Guide {
   private asking: "auto" | "manual" | false = false;
   private pending?: { run: number; answer: Promise<Answer> }; // a dismissed request may still be releasing the backend
   private lastAsked = 0;
-  private lastTap = 0;
+  private lastPress = 0;
+  private pressTimer?: ReturnType<typeof setTimeout>;
+  private canAskOn = false;
   private answeredAt = 0;
   private question = ""; // of the current run
   private unnoted?: Reply[]; // what the others said before the coach has named the scene; afterwards undefined
@@ -267,14 +269,23 @@ export class Guide {
     if (phase === "showing" && hintRead && !marks.length && !this.talking() && !this.pinned()) this.dismiss();
   }
 
-  private onButton = (kind: "hold" | "tap") => {
-    if (kind === "hold") return void this.ask();
+  /** One press asks, or ends what is going on. Two quick ones ask on about the last hint. */
+  private onButton = () => {
     const now = Date.now();
-    const twice = now - this.lastTap < TWICE_MS;
-    // A tap that stops an analysis is no first half: the last hint is not the one the player was waiting for.
-    this.lastTap = twice || this.asking ? 0 : now;
-    if (this.asking || this.state.phase !== "idle") this.dismiss();
-    if (twice && this.state.lastHint && now - this.answeredAt < ASK_ON_MS) this.ask(followUps(this.state)[0]);
+    const twice = now - this.lastPress < TWICE_MS;
+    this.lastPress = twice ? 0 : now;
+    if (twice) {
+      clearTimeout(this.pressTimer);
+      if (this.canAskOn) this.ask(followUps(this.state)[0]);
+      return; // otherwise it is part of the first press, which has just asked or cancelled
+    }
+    // Not while an answer is being written: the last hint is not the one the player is waiting for.
+    this.canAskOn = this.asking !== "manual" && !!this.state.lastHint && now - this.answeredAt < ASK_ON_MS;
+    const busy = this.asking === "manual" || this.state.phase !== "idle";
+    if (busy || this.asking) this.dismiss(); // automatic guidance may be asking without showing it
+    if (busy) return;
+    if (this.canAskOn) this.pressTimer = setTimeout(() => this.ask(), TWICE_MS); // a second press may follow
+    else this.ask();
   };
 
   async save<K extends keyof Settings>(key: K, value: Settings[K]) {
@@ -292,6 +303,7 @@ export class Guide {
     this.run++;
     this.asking = false;
     clearTimeout(this.hideTimer);
+    clearTimeout(this.pressTimer);
     this.set({ phase: "idle", hint: "", marks: [], others: [], voices: [] });
   };
 
@@ -310,6 +322,7 @@ export class Guide {
   ask = async (question = "", auto = false, again = false): Promise<void> => {
     if (this.syncGame() && (auto || again)) return;
     if (this.asking) return;
+    clearTimeout(this.pressTimer);
     if (this.state.others.length) cancel(this.run).catch(console.error);
     this.asking = auto ? "auto" : "manual";
     this.lastAsked = Date.now();
@@ -430,7 +443,7 @@ export class Guide {
     Navigation.CloseSideMenus();
     const { marks = true, captions = true, pinned = false } = this.state.settings ?? {};
     this.set({ run: ++this.run, hintRead: !captions, words: captions, others: [], voices: [] });
-    this.show("showing", `这是测试图层：弹幕${pinned ? "会停在这里" : "滑过一次就消失"}${marks ? "，圈注会留在画面上" : ""}，短按快捷键关闭`, !marks ? [] : [
+    this.show("showing", `这是测试图层：弹幕${pinned ? "会停在这里" : "滑过一次就消失"}${marks ? "，圈注会留在画面上" : ""}，按一下快捷键关闭`, !marks ? [] : [
       { type: "circle", label: "圆圈", x1: 0.12, y1: 0.35, x2: 0.27, y2: 0.6 },
       { type: "box", label: "方框", x1: 0.42, y1: 0.38, x2: 0.6, y2: 0.58 },
     ]);

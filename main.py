@@ -1028,7 +1028,6 @@ class Buttons(threading.Thread):
 
     # (byte, bit) in the Deck's 64-byte input report
     BITS = {"L5": (9, 0x80), "R5": (10, 0x01), "L4": (13, 0x02), "R4": (13, 0x04)}
-    HOLD = 0.5
 
     def __init__(self, get_button, on_press):
         super().__init__(daemon=True)
@@ -1069,29 +1068,19 @@ class Buttons(threading.Thread):
             self.stopping.wait(2)
 
     def watch(self, fds):
-        since, fired = None, False
+        down = True  # one that is already held when we begin to look is no press
         while not self.stopping.is_set():
             ready, _, _ = select.select(fds, [], [], 0.5)
-            report = None
+            button = self.get_button()
             for fd in ready:
                 try:
-                    while data := os.read(fd, 64):
-                        if len(data) == 64 and data[0] == 1 and data[2] == 9:
-                            report = data
+                    while data := os.read(fd, 64):  # every report, or a quick second press would be missed
+                        if len(data) == 64 and data[0] == 1 and data[2] == 9 and button in self.BITS:
+                            was, down = down, self.pressed(data, button)
+                            if down and not was:
+                                self.on_press()
                 except BlockingIOError:
                     pass
-            button = self.get_button()
-            if report and button in self.BITS:
-                now = time.monotonic()
-                if self.pressed(report, button):
-                    since = since or now
-                    if not fired and now - since >= self.HOLD:
-                        fired = True
-                        self.on_press("hold")
-                else:
-                    if since and not fired:
-                        self.on_press("tap")
-                    since, fired = None, False
             self.stopping.wait(0.05)
 
 
@@ -1163,8 +1152,8 @@ class Plugin:
         for seat in self.workers:
             await self._drop_worker(seat)
 
-    def _on_button(self, kind):
-        asyncio.run_coroutine_threadsafe(decky.emit("button", kind), self.loop)
+    def _on_button(self):
+        asyncio.run_coroutine_threadsafe(decky.emit("button"), self.loop)
 
     # settings ---------------------------------------------------------------
     @property

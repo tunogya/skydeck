@@ -43,7 +43,7 @@ const LANGUAGES = [
   { data: "es", label: "Español" }, { data: "fr", label: "Français" }, { data: "pt-BR", label: "Português (Brasil)" },
   { data: "ru", label: "Русский" }, { data: "vi", label: "Tiếng Việt" },
 ];
-const HOTKEYS = [...["L4", "L5", "R4", "R5"].map((b) => ({ data: b, label: `长按 ${b}` })), { data: "none", label: "关闭" }];
+const HOTKEYS = [...["L4", "L5", "R4", "R5"].map((b) => ({ data: b, label: b })), { data: "none", label: "关闭" }];
 
 const UPDATE_URL = "https://github.com/tunogya/skydeck/releases/latest/download/skydeck.zip";
 
@@ -144,7 +144,7 @@ const GamePanel: FC<{ state: State }> = ({ state }) => {
           description={settings.marks ? "关闭后只画圈注。没有东西可圈，或者你打字提问时，仍会用文字回答" : "圈注已关闭，弹幕需要保持打开"} />
       </PanelSectionRow>
       <PanelSectionRow>
-        <ToggleField label="固定弹幕" description="弹幕停在画面上方不滑动，短按快捷键关闭，最多停两分钟"
+        <ToggleField label="固定弹幕" description="弹幕停在画面上方不滑动，按一下快捷键关闭，最多停两分钟"
           checked={settings.pinned} onChange={(on) => guide.save("pinned", on)} />
       </PanelSectionRow>
       <PanelSectionRow>
@@ -177,7 +177,7 @@ const GamePanel: FC<{ state: State }> = ({ state }) => {
         </ButtonItem>
       </PanelSectionRow>}
       <PanelSectionRow>
-        <DropdownItem label="快捷键" description="长按提问，短按取消分析或关闭提示，连按两下追问“为什么？”或再多说一点" rgOptions={HOTKEYS} selectedOption={settings.hotkey}
+        <DropdownItem label="快捷键" description="按一下提问，再按一下取消或关闭，连按两下追问“为什么？”或再多说一点" rgOptions={HOTKEYS} selectedOption={settings.hotkey}
           onChange={(o) => guide.save("hotkey", o.data)} />
       </PanelSectionRow>
       <PanelSectionRow>

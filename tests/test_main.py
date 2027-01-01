@@ -692,6 +692,24 @@ class Unit(unittest.TestCase):
         r = bytearray(64); r[10] = 1
         self.assertTrue(main.Buttons.pressed(r, "R5")); self.assertFalse(main.Buttons.pressed(r, "L5"))
 
+    def test_every_press_counts_once(self):
+        """On the way down, however long it is held; also two that arrive in one read; not one held from before."""
+        def report(down):
+            r = bytearray(64); r[0], r[2], r[10] = 1, 9, down
+            return bytes(r)
+        seen = []
+        out, into = os.pipe()
+        os.set_blocking(out, False)
+        buttons = main.Buttons(lambda: "R5", lambda: seen.append(1))
+        for down in (1, 1, 0, 1, 1, 1, 0, 1, 0):
+            os.write(into, report(down))
+        buttons.stopping.wait = lambda _=None: buttons.stopping.set()  # one round
+        try:
+            buttons.watch([out])
+        finally:
+            os.close(out); os.close(into)
+        self.assertEqual(len(seen), 2)
+
     def test_old_voice_files_are_removed(self):
         """Files and the setting of the dropped voice feature go; the player's own data stays."""
         async def go():
