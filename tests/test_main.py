@@ -1,4 +1,4 @@
-import asyncio, json, os, sys, tempfile, types, unittest
+import asyncio, json, os, re, subprocess, sys, tempfile, types, unittest
 
 TMP = tempfile.mkdtemp()
 events = []
@@ -24,10 +24,11 @@ for line in sys.stdin:
     turn += 1
     text = c[1]["text"]
     if "asks: slow" in text: continue
-    answer = json.dumps({"hint": f"turn {turn} notes " + ("yes" if "N1" in text else "no"), "marks": [], "notes": "N1"})
+    answer = json.dumps({"lang": "fr" if "asks:" in text else "ja", "hint": f"turn {turn} notes " + ("yes" if "N1" in text else "no") + (" so far ja" if "so far: ja" in text else ""), "marks": [], "notes": "N1"})
     out(type="stream_event", event={"type": "message_start"})
-    for part in (answer[:16], answer[16:]):
+    for part in (answer[:30], answer[30:]):
         out(type="stream_event", event={"type": "content_block_delta", "delta": {"type": "text_delta", "text": part}})
+    out(type="rate_limit_event", rate_limit_info={"status": "allowed", "rateLimitType": "five_hour", "resetsAt": 9, "unifiedWindows": {"five_hour": {"utilization": 0.88, "resetsAt": 9}, "seven_day": {"utilization": 0.5, "resetsAt": 99}}})
     out(type="result", subtype="success", result=answer)
 """
 
@@ -45,7 +46,7 @@ for line in sys.stdin:
     elif m["method"] == "account/read": reply(account=None if mode == "out" else {"type": "chatgpt"}, requiresOpenaiAuth=True)
     elif m["method"] == "model/list": reply(data=[{"model": "see", "displayName": "See", "inputModalities": ["text", "image"]}, {"model": "blind", "inputModalities": ["text"]}])
     elif m["method"] == "thread/start":
-        assert p["ephemeral"] and p["environments"] == [] and p["isolatedDynamicTools"] and ("crab" in p["developerInstructions"]) == ("second voice" in p["developerInstructions"])
+        assert p["ephemeral"] and p["environments"] == [] and p["isolatedDynamicTools"] and "LANGUAGE_RULE" not in p["developerInstructions"]
         threads += 1; reply(thread={"id": f"t{threads}"}, **({} if mode == "old" else {"isolatedDynamicTools": True}))
     elif m["method"] == "thread/unsubscribe": assert p["threadId"] == f"t{threads}"; reply()
     elif m["method"] == "turn/start":
@@ -56,11 +57,52 @@ for line in sys.stdin:
         if "asks: fail" in text: done("failed", {"message": "no", "codexErrorInfo": "usageLimitExceeded"}); continue
         out(id=900, method="item/commandExecution/requestApproval", params={})
         assert "error" in json.loads(sys.stdin.readline())
+        out(method="account/rateLimits/updated", params={"rateLimits": {"limitId": "codex", "primary": {"usedPercent": 90, "windowDurationMins": 300, "resetsAt": 9}, "secondary": None}})
         answer = json.dumps({"hint": f"thread {threads} {p.get('effort')} notes " + ("yes" if "N1" in text else "no"), "marks": [], "notes": "N1"})
         for part in (answer[:18], answer[18:]): out(method="item/agentMessage/delta", params={"itemId": "a", "delta": part})
         out(method="item/completed", params={"item": {"type": "agentMessage", "id": "a", "text": answer}})
         done("completed")
     elif m["method"] == "turn/interrupt": assert p["turnId"] == f"u{turns}"; reply(); done("interrupted")
+"""
+
+FAKE_AGY = r"""
+import json, os, sys, time
+assert sys.argv[1:4] == ["acp", "--agent", "skydeck"] and sys.argv[4] == "--gemini-dir"
+own = sys.argv[5]
+assert "command(*)" in json.load(open(own + "/antigravity-cli/settings.json"))["permissions"]["deny"]
+agent = open(own + "/config/agents/skydeck.md").read()
+assert "excludeDefaultComponents: true" in agent and '"lang"' in agent and os.listdir(os.getcwd()) == []
+def out(**k): print(json.dumps({"jsonrpc": "2.0", **k}), flush=True)
+mode = open(os.path.join(os.path.dirname(sys.argv[0]), "mode")).read()
+sessions, effort, waiting = 0, None, None
+def options(): return [{"id": "model", "currentValue": "gemini-see", "options": [{"value": "see", "name": "See"}]}, {"id": "thought_level", "options": [{"value": "low"}]}]
+def say(text, **k): out(method="session/update", params={"update": {"sessionUpdate": "agent_message_chunk", "messageId": "a", "content": {"type": "text", "text": text}}})
+for line in sys.stdin:
+    m = json.loads(line); p = m.get("params", {})
+    def reply(**k): out(id=m["id"], result=k)
+    if m["method"] == "initialize": reply(protocolVersion=1)
+    elif m["method"] == "session/new":
+        if mode == "out": out(id=m["id"], error={"code": -32000, "message": "Authentication required"}); continue
+        assert not [f for _, _, files in os.walk(own + "/antigravity-cli/brain") for f in files]  # no older screenshots
+        sessions += 1; effort = None; reply(sessionId=f"s{sessions}", configOptions=options())
+    elif m["method"] == "session/close": reply()
+    elif m["method"] == "session/set_config_option": effort = p["value"]; reply(configOptions=options())
+    elif m["method"] == "session/prompt":
+        if p["prompt"][0].get("text") == "/usage":
+            say("### Session\n- Context: 0 / 1048576 tokens (0%)\n\n### Quota\n- **Gemini Models**\n  - Weekly Limit Remaining: 95% (resets 2027-01-08 17:00 +07)\n- **Claude and GPT Models**\n  - Weekly Limit Remaining: 7% (resets 2027-01-08 17:00 +07)")
+            reply(stopReason="end_turn"); continue
+        assert p["sessionId"] == f"s{sessions}" and p["prompt"][0]["mimeType"] == "image/jpeg"
+        os.makedirs(own + f"/antigravity-cli/brain/s{sessions}"); open(own + f"/antigravity-cli/brain/s{sessions}/a.jpg", "w").close()
+        text = p["prompt"][1]["text"]
+        if "asks: slow" in text: waiting = m["id"]; continue
+        if "asks: fail" in text: say("\\n agent executor error: Error 429, Status: RESOURCE_EXHAUSTED"); reply(stopReason="end_turn"); continue
+        if "asks: tool" in text: out(method="session/update", params={"update": {"sessionUpdate": "tool_call", "name": "run_command"}}); continue
+        out(id="1", method="session/request_permission", params={})
+        assert json.loads(sys.stdin.readline())["result"]["outcome"]["outcome"] == "cancelled"
+        answer = json.dumps({"lang": "ja", "hint": f"session {sessions} {effort} notes " + ("yes" if "N1" in text else "no"), "marks": [], "notes": "N1"})
+        for part in (answer[:33], answer[33:]): say(part)
+        reply(stopReason="end_turn")
+    elif m["method"] == "session/cancel": out(id=waiting, result={"stopReason": "cancelled"})
 """
 
 def fake_home(**programs):
@@ -98,12 +140,18 @@ class Unit(unittest.TestCase):
     def test_partial(self):
         full = '{"hint":"先打\\"痛击\\"\\n再防御","marks":[{"type":"box","label":"a","x1":0,"y1":0,"x2":50,"y2":50,"step":1},{"type":"box","label":"b","x1":50,"y1":0,"x2":100,"y2":50,"step":2}],"notes":"牌组"}'
         seen = [main.parse_partial(full[:i], 100, 100) for i in range(len(full) + 1)]
-        self.assertEqual(seen[0], ("", []))
-        self.assertEqual([len(m) for _, m in seen], sorted(len(m) for _, m in seen))
-        self.assertEqual(seen[-1][0], '先打"痛击"\n再防御')
+        self.assertEqual(seen[0], ("", "", []))
+        self.assertEqual([len(m) for *_, m in seen], sorted(len(m) for *_, m in seen))
+        self.assertEqual(seen[-1][1], '先打"痛击"\n再防御')
         done = main.parse_answer(full, 100, 100)
-        self.assertEqual((seen[-1][1], done["notes"]), (done["marks"], "牌组"))
-        self.assertEqual(main.parse_partial('{"hint":"a\\u4e', 9, 9)[0], "a")
+        self.assertEqual((seen[-1][2], done["notes"]), (done["marks"], "牌组"))
+        self.assertEqual(main.parse_partial('{"hint":"a\\u4e', 9, 9)[1], "a")
+
+    def test_lang(self):
+        self.assertEqual(main.parse_partial('{"lang": "zh-H', 9, 9)[0], "")
+        self.assertEqual(main.parse_partial('{ "lang": "zh-Hant", "hint": "x', 9, 9)[:2], ("zh-Hant", "x"))
+        for given, want in (("pt-BR", "pt-BR"), ("Japanese", ""), ('ja"; x', ""), (None, ""), (3, "")):
+            self.assertEqual(main.parse_answer(json.dumps({"lang": given, "hint": "x"}), 9, 9)["lang"], want)
 
     def test_difference(self):
         w, h = main.THUMB_W, main.THUMB_H
@@ -127,12 +175,12 @@ class Unit(unittest.TestCase):
         for rgb in ((0, 0, 0), (255, 255, 255), (190, 230, 255), (217, 119, 87), (255, 107, 107), (128, 128, 128), (255, 210, 60), (40, 70, 85)):
             colors = main.pick_colors(plain(*rgb), "top-center")
             lanes = colors.pop("lanes")
-            for name, color in [*colors.items(), *lanes[0].items(), *lanes[1].items()]:
+            for name, color in [*colors.items(), *lanes[0].items(), *lanes[1].items(), *lanes[2].items()]:
                 if name != "edge":
                     self.assertGreaterEqual(contrast(color, rgb), main.READABLE, (name, color, rgb))
         dark = main.pick_colors(plain(0, 0, 0), "top-center")
         self.assertEqual(dark, {"crab": "#d97757", "logo": "#ffffff", "error": "#ff6b6b",
-                                "lanes": [{"text": "#ffffff", "edge": "#1c0f0a", "crab": "#d97757", "logo": "#ffffff"}] * 2})
+                                "lanes": [{"text": "#ffffff", "edge": "#1c0f0a", "crab": "#d97757", "logo": "#ffffff"}] * 3})
         self.assertEqual(main.pick_colors(plain(255, 255, 255), "top-center")["lanes"][0]["text"], "#1c0f0a")
         half = bytes(3 * main.THUMB_W * 20) + b"\xff" * (3 * main.THUMB_W * 20)  # dark above, bright below
         self.assertNotEqual(main.pick_colors(half, "top-left")["error"], main.pick_colors(half, "bottom-left")["error"])
@@ -186,16 +234,19 @@ class Unit(unittest.TestCase):
                 pid = p.worker.proc.pid
                 self.assertEqual((first["hint"], p.notes["G"]), ("turn 1 notes no", "N1"))
                 self.assertNotIn("notes", first)
-                self.assertIn(("partial", 1, "turn 1", []), events)
+                self.assertIn(("partial", 1, "ja", "turn 1", []), events)
+                await p.left_task; self.assertIn(("left", "claude", [[12, 9], [50, 99]]), events)
                 second = await p.analyze("G", "", False, 2)
-                self.assertEqual(second["hint"], "turn 1 notes yes")  # it forgot turn 1 but has the notes
+                self.assertEqual(second["hint"], "turn 1 notes yes so far ja")  # it forgot turn 1 but has the notes
+                asked = await p.analyze("G", "pourquoi ?", False, 5)
+                self.assertEqual((asked["lang"], p.langs), ("fr", {"G": "ja"}))  # a question does not change the game's language
                 slow = asyncio.create_task(p.analyze("G", "slow", False, 3))
                 await asyncio.sleep(.3)
                 await p.cancel(99)
                 self.assertFalse(p.cancelled)
                 await p.cancel(3)
                 self.assertEqual(await asyncio.wait_for(slow, 3), {"cancelled": True})
-                self.assertEqual((await p.analyze("G", "", False, 4))["hint"], "turn 1 notes yes")
+                self.assertEqual((await p.analyze("G", "", False, 4))["hint"], "turn 1 notes yes so far ja")
                 self.assertEqual(p.worker.proc.pid, pid)
                 self.assertEqual(main.Plugin._load_notes(p), {"G": "N1"})
                 await p.clear_notes("G")
@@ -232,7 +283,8 @@ class Unit(unittest.TestCase):
                 self.assertEqual((codex["state"], codex["models"]), ("ready", [{"id": "see", "name": "See"}]))
                 self.assertEqual((await p.analyze("G", "", False, 11))["hint"], "thread 1 low notes no")
                 pid = p.worker.proc.pid
-                self.assertIn(("partial", 11, "thread 1", []), events)
+                self.assertIn(("partial", 11, "", "thread 1", []), events)
+                await p.left_task; self.assertIn(("left", "codex", [[10, 9]]), events)
                 self.assertEqual((await p.analyze("G", "", False, 12))["hint"], "thread 2 low notes yes")
                 slow = asyncio.create_task(p.analyze("G", "slow", False, 13))
                 await asyncio.sleep(.3)
@@ -251,9 +303,64 @@ class Unit(unittest.TestCase):
                 await p._unload()
         asyncio.run(go())
 
+    def test_antigravity(self):
+        """Against a fake agy: finding it, no tools, streaming, a fresh session each time, cancelling, its errors, nothing left behind."""
+        home = fake_home(agy=FAKE_AGY)
+        os.makedirs(home + "/.gemini/antigravity-cli")
+        sign_in = home + "/.gemini/antigravity-cli/antigravity-oauth-token"
+        open(sign_in, "w").close()
+        def mode(text):
+            with open(home + "/.local/bin/mode", "w") as f:
+                f.write(text)
+
+        async def fake_capture():
+            return b"jpeg", 100, 100, bytes(3 * main.THUMB_W * main.THUMB_H)
+
+        async def go():
+            p = main.Plugin(); await p._main()
+            p.settings, p.notes = {**main.DEFAULTS, "coach": "antigravity"}, {}
+            real, main.capture = main.capture, fake_capture
+            main.decky.DECKY_USER_HOME, old_home = home, main.decky.DECKY_USER_HOME
+            try:
+                mode("out")
+                self.assertEqual([c["state"] for c in await p.get_coaches()], ["missing", "missing", "signed_out"])
+                self.assertIn("还没有登录", (await p.warm_up("G"))["error"])
+                mode("ok")
+                agy = (await p.get_coaches())[2]
+                self.assertEqual((agy["state"], agy["models"]), ("ready", [{"id": "see", "name": "See"}]))
+                self.assertEqual(os.listdir(main.scratch_dir("agy")), [])
+                self.assertEqual((await p.analyze("G", "", False, 41))["hint"], "session 1 low notes no")
+                self.assertTrue([e for e in events if e[:3] == ("partial", 41, "ja")])
+                pid = p.worker.proc.pid
+                self.assertEqual(os.readlink(p.worker.folder + "/gemini/antigravity-cli/antigravity-oauth-token"), sign_in)
+                await p.left_task
+                self.assertIn(("left", "antigravity", [[95, 1799402400]]), events)
+                self.assertEqual((await p.analyze("G", "", False, 42))["hint"], "session 2 low notes yes")
+                slow = asyncio.create_task(p.analyze("G", "slow", False, 43))
+                await asyncio.sleep(.3)
+                await p.cancel(43)
+                self.assertEqual(await asyncio.wait_for(slow, 3), {"cancelled": True})
+                self.assertEqual((await p.analyze("G", "", False, 44))["hint"], "session 4 low notes yes")
+                self.assertEqual(p.worker.proc.pid, pid)
+                self.assertIn("用量已用完", (await p.analyze("G", "fail"))["error"])
+                self.assertIn("已停止", (await p.analyze("G", "tool"))["error"])
+                self.assertIsNone(p.worker)
+                self.assertEqual(os.listdir(main.scratch_dir("agy")), [])
+                await p.set_setting("antigravity_model", "gone")
+                self.assertIn("换一个", (await p.analyze("G"))["error"])
+                await p.set_setting("antigravity_model", "see")
+                self.assertIn("hint", await p.analyze("G"))
+                await p.clear_notes("G")
+            finally:
+                main.capture, main.decky.DECKY_USER_HOME = real, old_home
+                await p._unload()
+            self.assertEqual(os.listdir(main.scratch_dir("agy")), [])
+            self.assertTrue(os.path.exists(sign_in))  # only the link went away
+        asyncio.run(go())
+
     def test_second_voice(self):
         """Both are asked at once; the second one's trouble or slowness never touches the coach's answer."""
-        home = fake_home(claude=FAKE_CLAUDE, codex=FAKE_CODEX)
+        home = fake_home(claude=FAKE_CLAUDE, codex=FAKE_CODEX, agy=FAKE_AGY)
         def mode(text):
             with open(home + "/.local/bin/mode", "w") as f:
                 f.write(text)
@@ -264,48 +371,54 @@ class Unit(unittest.TestCase):
         async def go():
             p = main.Plugin(); await p._main()
             p.settings, p.notes = {**main.DEFAULTS, "both": True}, {}
-            ready = [{"id": c, "name": c, "state": "ready"} for c in main.COACHES]
-            p.coaches, p.coaches_at = ready, main.time.monotonic()
+            ready = [{"id": c, "name": c, "state": "ready"} for c in ("claude", "codex")]
+            p.coaches, p.coaches_at = [*ready, {"id": "antigravity", "name": "Antigravity", "state": "missing"}], main.time.monotonic()
             real, main.capture = main.capture, fake_capture
             main.decky.DECKY_USER_HOME, old_home = home, main.decky.DECKY_USER_HOME
             def said(run): return [e[2:] for e in events if e[:2] == ("second", run)]
-            async def finish(): await asyncio.wait_for(asyncio.shield(p.second.task), 5)
+            async def finish(): await asyncio.wait_for(asyncio.shield(p.voices["codex" if p.settings["coach"] == "claude" else "claude"].task), 5)
             try:
                 mode("ok")
                 self.assertEqual((await p.analyze("G", "", False, 21))["hint"], "turn 1 notes no")
                 await finish()
-                self.assertEqual(said(21)[0], ("codex", "", False, ""))
-                self.assertEqual(said(21)[-1][0], "codex"); self.assertTrue(said(21)[-1][1].startswith("thread 1")); self.assertTrue(said(21)[-1][2])
-                pid = p.workers["second"].proc.pid
+                self.assertEqual(said(21)[0], ("codex", "", "", False, ""))
+                self.assertEqual(said(21)[-1][0], "codex"); self.assertTrue(said(21)[-1][2].startswith("thread 1")); self.assertTrue(said(21)[-1][3])
+                pid = p.workers["codex"].proc.pid
                 # the coach is done, the second one hangs; the next question ends it and is answered by both
                 mode("slow")
                 await p.analyze("G", "", False, 22)
                 await asyncio.sleep(.2)
-                self.assertFalse(p.second.task.done())
+                self.assertFalse(p.voices["codex"].task.done())
                 mode("ok")
                 await p.analyze("G", "", False, 23); await finish()
-                self.assertFalse([s for s in said(22) if s[2]])
-                self.assertTrue(said(23)[-1][1].startswith("thread 3"))
-                self.assertEqual(p.workers["second"].proc.pid, pid)
+                self.assertFalse([s for s in said(22) if s[3]])
+                self.assertTrue(said(23)[-1][2].startswith("thread 3"))
+                self.assertEqual(p.workers["codex"].proc.pid, pid)
                 # its trouble is its own
                 answer = await p.analyze("G", "fail", False, 24); await finish()
-                self.assertIn("hint", answer); self.assertIn("用量已用完", said(24)[-1][3])
+                self.assertIn("hint", answer); self.assertIn("用量已用完", said(24)[-1][4])
                 # cancelling reaches both
                 both = asyncio.create_task(p.analyze("G", "slow", False, 25)); await asyncio.sleep(.5)
                 await p.cancel(25)
                 self.assertEqual(await asyncio.wait_for(both, 3), {"cancelled": True}); await finish()
+                # a third one joins in
+                p.coaches = [*ready, {"id": "antigravity", "name": "Antigravity", "state": "ready"}]
+                await p.analyze("G", "", False, 31); await asyncio.wait({v.task for v in p.voices.values()}, timeout=5)
+                self.assertEqual({s[0] for s in said(31) if s[3] and s[2]}, {"codex", "antigravity"})
+                self.assertEqual([e[3] for e in events if e[0] == "captured"][-1], ["codex", "antigravity"])
+                p.coaches = [*ready, {"id": "antigravity", "name": "Antigravity", "state": "missing"}]
                 # not in auto mode, not when switched off, not when it is not ready
                 await p.analyze("G", "", True, 26)
-                await p.set_setting("both", False); self.assertIsNone(p.workers["second"])
+                await p.set_setting("both", False); self.assertIsNone(p.workers["codex"])
                 await p.analyze("G", "", False, 27)
                 p.settings = {**p.settings, "both": True}
-                p.coaches = [ready[0], {**ready[1], "state": "signed_out"}]
+                p.coaches = [ready[0], {**ready[1], "state": "signed_out"}, p.coaches[2]]
                 await p.analyze("G", "", False, 28)
                 self.assertEqual((said(26), said(27), said(28)), ([], [], []))
                 # the coach's trouble does not silence the second one
-                p.coaches = ready; await p.set_setting("coach", "codex"); mode("old")
+                p.coaches = [*ready, p.coaches[2]]; await p.set_setting("coach", "codex"); mode("old")
                 self.assertIn("版本太旧", (await p.analyze("G", "", False, 29))["error"]); await finish()
-                self.assertEqual((said(29)[-1][0], said(29)[-1][2]), ("claude", True)); self.assertTrue(said(29)[-1][1])
+                self.assertEqual((said(29)[-1][0], said(29)[-1][1], said(29)[-1][3]), ("claude", "ja", True)); self.assertTrue(said(29)[-1][2])
                 await p.analyze("G", "", False, 30)
                 procs = [w.proc for w in p.workers.values() if w]
             finally:
@@ -325,6 +438,12 @@ class Unit(unittest.TestCase):
             return [await state(claude=code) for code in (
                 "print('{\"loggedIn\": true}')", "print('{\"loggedIn\": false}'); exit(1)", "print('what?'); exit(1)")]
         self.assertEqual(asyncio.run(go()), ["ready", "signed_out", "ready"])
+
+    def test_left(self):
+        self.assertEqual(main.claude_left({"status": "allowed", "rateLimitType": "five_hour"}), {})  # not told
+        self.assertEqual(main.claude_left({"status": "allowed_warning", "rateLimitType": "seven_day", "utilization": .8, "resetsAt": 5}), {"seven_day": [20, 5]})
+        self.assertEqual(main.claude_left({"status": "rejected", "rateLimitType": "five_hour", "resetsAt": 5}), {"five_hour": [0, 5]})
+        self.assertEqual(main.codex_left({"limitId": "other", "primary": {"usedPercent": 99}}), {})
 
     def test_codex_problem(self):
         self.assertIn("codex login", main.codex_problem({"message": "x", "codexErrorInfo": {"httpConnectionFailed": {"httpStatusCode": 401}}}))
@@ -359,7 +478,7 @@ class Unit(unittest.TestCase):
         self.assertEqual((got["interval"], got["model"], got["effort"], got["coach"], "x" in got), (20, main.MODELS[0], "low", "claude", False))
 
 
-@unittest.skipUnless(os.environ.get("LIVE"), "set LIVE=1 to ask the real Claude, LIVE=codex for Codex (uses your plan)")
+@unittest.skipUnless(os.environ.get("LIVE"), "set LIVE=1 to ask the real Claude, LIVE=codex or LIVE=antigravity for the others (uses your plan)")
 class Live(unittest.TestCase):
     """A drawn picture instead of the screen: a red door at (900,200)-(1100,600)."""
 
@@ -372,7 +491,7 @@ class Live(unittest.TestCase):
 
         async def go():
             p = main.Plugin(); await p._main()
-            p.settings = {**main.DEFAULTS, "coach": "codex" if os.environ["LIVE"] == "codex" else "claude"}
+            p.settings = {**main.DEFAULTS, "coach": os.environ["LIVE"] if os.environ["LIVE"] in main.COACHES else "claude"}
             real, main.capture = main.capture, fake_capture
             try:
                 self.assertEqual(await p.warm_up("Test"), {})
@@ -380,7 +499,8 @@ class Live(unittest.TestCase):
                 first = p.worker
                 for _ in range(2):
                     r = await p.analyze("Test", "红色的门在哪里？请圈出来")
-                    print(r)
+                    await p.left_task
+                    print(r, "left:", p.left)
                     m = r["marks"][0]
                     for k, want in (("x1", 900/1280), ("y1", .25), ("x2", 1100/1280), ("y2", .75)):
                         self.assertAlmostEqual(m[k], want, delta=.04)
@@ -391,6 +511,60 @@ class Live(unittest.TestCase):
                 pid = p.worker.proc.pid
                 await p._unload()
             self.assertFalse(os.path.exists(f"/proc/{pid}"))
+        asyncio.run(go())
+
+    def test_live_language(self):
+        """The answer is in the language of the game, whatever Steam's own language is. Ten short questions."""
+        font = subprocess.check_output(["fc-match", "-f", "%{file}", "Noto Sans CJK SC"], text=True)
+        scenes = {
+            "en": ["Enemy turn in 1", "Goblin  HP 12/40  Intends to attack for 18", "Your HP 15/70   Energy 2", "Strike: deal 12 damage (1)", "Defend: gain 9 block (1)", "End turn"],
+            "ja": ["敵のターンまで 1", "ゴブリン  体力 12/40  18ダメージの攻撃を予定", "あなたの体力 15/70   エナジー 2", "ストライク：12ダメージを与える (1)", "防御：ブロック9を得る (1)", "ターン終了"],
+            "ru": ["Ход врага через 1", "Гоблин  ОЗ 12/40  Готовит атаку на 18", "Ваши ОЗ 15/70   Энергия 2", "Удар: наносит 12 урона (1)", "Защита: даёт 9 блока (1)", "Конец хода"],
+            "zh-Hant": ["敵人回合倒數 1", "哥布林  生命 12/40  準備攻擊，造成 18 點傷害", "你的生命 15/70   能量 2", "打擊：造成 12 點傷害 (1)", "防禦：獲得 9 點格擋 (1)", "結束回合"],
+            "mixed": ["SLAY KNIGHT  v1.2  Early Access", "哥布林  生命 12/40  准备攻击，造成 18 点伤害", "你的生命 15/70   能量 2", "打击：造成 12 点伤害 (1)", "防御：获得 9 点格挡 (1)", "结束回合   Press Start"],
+            "none": [],
+        }
+        scripts = {"en": "[a-z]{3}", "ja": "[ぁ-ヿ]", "ru": "[а-я]{3}", "zh": "[\u4e00-\u9fff]"}
+
+        async def go():
+            p = main.Plugin(); await p._main()
+            p.notes, p.settings = {}, {**main.DEFAULTS, "coach": os.environ["LIVE"] if os.environ["LIVE"] in main.COACHES else "claude"}
+            p._save_notes = lambda game, text: p.notes.__setitem__(game, text)
+            real, wrong = main.capture, []
+
+            async def ask(game, scene, want, question="", steam="schinese"):
+                draw = ["drawbox=x=900:y=250:w=200:h=300:color=red:t=fill"]
+                for i, line in enumerate(scenes[scene]):
+                    with open(f"{TMP}/{i}.txt", "w") as f:
+                        f.write(line)
+                    draw.append(f"drawtext=fontfile={font}:textfile={TMP}/{i}.txt:fontsize=32:fontcolor=white:x=80:y={100 + 100 * i}")
+
+                async def fake_capture():
+                    jpeg = await main.run("/usr/bin/ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=c=0x305030:s=1280x800," + ",".join(draw),
+                                          "-frames:v", "1", "-f", "mjpeg", "-")
+                    return (jpeg, *main.jpeg_size(jpeg), bytes(3 * main.THUMB_W * main.THUMB_H))
+                main.capture = fake_capture
+                r = await p.analyze(game, question, False, 0, steam)
+                labels = [m["label"] for m in r.get("marks", []) if m["label"]]
+                good = r.get("lang", "").split("-")[0] == want.split("-")[0] and re.search(scripts[want.split("-")[0]], r["hint"], re.I)
+                print("ok " if good else "BAD", f"{scene=} {want=} {steam=} {question=}", r.get("lang"), r.get("seconds"), r.get("hint"), labels, r.get("error", ""), "| notes:", p.notes.get(game))
+                if not good:
+                    wrong.append((scene, want))
+            try:
+                await ask("A", "ja", "ja")
+                await ask("A", "none", "ja")  # a picture without words does not change it
+                await ask("A", "ja", "zh", "我应该先防御还是先攻击？为什么？")
+                await ask("A", "ja", "ja")  # nor does a question
+                await ask("A", "en", "en")  # the player switched the game's language
+                await ask("B", "en", "en")
+                await ask("C", "ru", "ru")
+                await ask("D", "zh-Hant", "zh-Hant", steam="english")
+                await ask("E", "mixed", "zh", steam="english")
+                await ask("F", "none", "en", steam="english")
+            finally:
+                main.capture = real
+                await p._unload()
+            self.assertEqual(wrong, [])
         asyncio.run(go())
 
 

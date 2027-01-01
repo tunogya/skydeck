@@ -10,7 +10,8 @@ export interface Mark {
   step?: number; // order to do things in
   color?: string; // fits the picture around it
 }
-export type CoachId = "claude" | "codex";
+export type CoachId = "claude" | "codex" | "antigravity";
+export const NAMES: Record<CoachId, string> = { claude: "Claude", codex: "Codex", antigravity: "Antigravity" };
 /** An AI program that Skydeck can use, as found on this Deck. */
 export interface Coach {
   id: CoachId; name: string;
@@ -19,9 +20,10 @@ export interface Coach {
 }
 export interface Settings {
   coach: CoachId; // who looks at the game and answers; draws the marks
-  both: boolean; // the other one, if it is ready, adds a caption
+  both: boolean; // the others, if they are ready, add a caption each
   model: string; // of Claude
   codex_model: string; // empty: Codex's own default
+  antigravity_model: string; // the same
   effort: string;
   hotkey: string;
   crab: string; // where it lives, such as "top-center"
@@ -30,30 +32,34 @@ export interface Settings {
   goals: Record<string, string>;
 }
 interface Answer {
-  hint?: string; marks?: Mark[]; seconds?: number;
+  lang?: string; hint?: string; marks?: Mark[]; seconds?: number;
   error?: string; busy?: boolean; cancelled?: boolean;
 }
 /** Chosen by the backend to stand out from what is behind the words on the last screenshot. */
-export interface Colors { crab: string; logo: string; error: string; lanes: [Lane, Lane] }
-/** One for each of the two captions. */
+export interface Colors { crab: string; logo: string; error: string; lanes: [Lane, Lane, Lane] }
+/** One for each of the captions. */
 export interface Lane { text: string; edge: string; crab: string; logo: string }
-/** What the AI that is not the main coach has to say. */
-export interface Second { coach: CoachId; hint: string; done: boolean; read: boolean }
+/** What an AI that is not the main coach has to say. */
+export interface Second { coach: CoachId; lang: string; hint: string; done: boolean; read: boolean }
+/** What is left of a limit of someone's plan: percent, and when it starts anew, in seconds since 1970. */
+export type Left = [percent: number, resets: number | null];
 type Screen = "same" | "moving" | "replaced";
 interface Look { changed?: boolean; settled?: boolean; error?: string }
 /** x1, y1, x2, y2 as fractions of the screen */
 export type Area = [number, number, number, number];
 export interface State {
   phase: "idle" | "capturing" | "thinking" | "showing" | "error";
+  lang: string; // language code of the hint and the labels; empty for our own texts
   hint: string;
   lastHint: string; // stays readable in the quick access menu
   hintRead: boolean; // the hint has slid across the screen
   run: number;
   marks: Mark[];
-  together: boolean; // both AIs were asked
-  second?: Second;
-  lastSecond?: Second;
-  secondProblem: string;
+  others: CoachId[]; // the AIs that were asked besides the coach; each has a lane in this order
+  voices: Second[];
+  lastVoices: Second[];
+  problems: Partial<Record<CoachId, string>>; // of those others
+  left: Partial<Record<CoachId, Left[]>>; // as of the last answer
   seconds?: number;
   colors: Colors;
   auto: boolean;
@@ -63,7 +69,7 @@ export interface State {
 
 const getSettings = callable<[], Settings>("get_settings");
 const setSetting = callable<[key: string, value: unknown], Settings>("set_setting");
-const analyze = callable<[game: string, question: string, auto: boolean, run: number], Answer>("analyze");
+const analyze = callable<[game: string, question: string, auto: boolean, run: number, steamLang: string], Answer>("analyze");
 const look = callable<[covered: Area[]], Look>("look");
 const cancel = callable<[run: number], void>("cancel");
 export const getCoaches = callable<[], Coach[]>("get_coaches");
@@ -74,15 +80,23 @@ const warmUp = callable<[game: string], Answer>("warm_up");
 const stopWorker = callable<[], void>("stop_worker");
 
 export const currentGame = () => Router.MainRunningApp?.display_name ?? "";
+/** Only for a game that shows no text: the coach otherwise reads the language off the screen. */
+const steamLanguage = async (): Promise<string> => {
+  try {
+    return (await SteamClient.Settings.GetCurrentLanguage()) || "schinese";
+  } catch {
+    return "schinese"; // like the menu
+  }
+};
 const KEEP_SECONDS = 120; // marks stay while the player acts on them; a tap closes them sooner
 const LOOK_MS = 2000; // pause between two looks at the screen
 const MOVING_MS = 8000; // when the picture never settles, ask anyway after this long
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export class Guide {
-  state: State = { phase: "idle", hint: "", lastHint: "", hintRead: false, run: 0, marks: [], auto: false, looking: false,
-    together: false, secondProblem: "",
-    colors: { crab: "#d97757", logo: "#ffffff", error: "#ff6b6b", lanes: [LANE, LANE] } };
+  state: State = { phase: "idle", lang: "", hint: "", lastHint: "", hintRead: false, run: 0, marks: [], auto: false, looking: false,
+    others: [], voices: [], lastVoices: [], problems: {}, left: {},
+    colors: { crab: "#d97757", logo: "#ffffff", error: "#ff6b6b", lanes: [LANE, LANE, LANE] } };
   private listeners = new Set<() => void>();
   private hideTimer?: ReturnType<typeof setTimeout>;
   private autoTimer?: ReturnType<typeof setTimeout>;
@@ -100,6 +114,7 @@ export class Guide {
     addEventListener("captured", this.onCaptured);
     addEventListener("partial", this.onPartial);
     addEventListener("second", this.onSecond);
+    addEventListener("left", this.onLeft);
     addEventListener("button", this.onButton);
     getSettings().then((settings) => this.set({ settings })).catch(console.error);
   }
@@ -111,6 +126,7 @@ export class Guide {
     removeEventListener("captured", this.onCaptured);
     removeEventListener("partial", this.onPartial);
     removeEventListener("second", this.onSecond);
+    removeEventListener("left", this.onLeft);
     removeEventListener("button", this.onButton);
     this.listeners.clear();
   }
@@ -125,33 +141,37 @@ export class Guide {
     this.listeners.forEach((fn) => fn());
   }
 
-  private onCaptured = (auto: boolean, colors: Colors, together: boolean) => {
-    this.set({ colors, together });
+  private onCaptured = (auto: boolean, colors: Colors, others: CoachId[]) => {
+    this.set({ colors, others });
     if (this.state.phase === "capturing") this.set({ phase: auto ? "idle" : "thinking" });
   };
 
-  private onPartial = (run: number, hint: string, marks: Mark[]) => {
+  private onPartial = (run: number, lang: string, hint: string, marks: Mark[]) => {
     if (run !== this.run || !this.asking || this.screen === "replaced") return;
-    this.set({ phase: "thinking", hint, marks: this.screen === "moving" ? [] : marks });
+    this.set({ phase: "thinking", lang, hint, marks: this.screen === "moving" ? [] : marks });
   };
 
-  private onSecond = (run: number, coach: CoachId, hint: string, done: boolean, problem: string) => {
-    if (done) this.set({ secondProblem: problem });
+  private onSecond = (run: number, coach: CoachId, lang: string, hint: string, done: boolean, problem: string) => {
+    if (done) this.set({ problems: { ...this.state.problems, [coach]: problem } });
     if (run !== this.run || this.screen === "replaced") return;
-    const second = done && !hint ? undefined : { coach, hint, done, read: !!this.state.second?.read };
-    this.set({ second, ...(second?.done ? { lastSecond: second } : {}) });
+    const rest = (voices: Second[]) => voices.filter((v) => v.coach !== coach);
+    const { voices, lastVoices } = this.state;
+    const read = voices.some((v) => v.coach === coach && v.read);
+    const now: Second[] = done && !hint ? [] : [{ coach, lang, hint, done, read }];
+    this.set({ voices: [...rest(voices), ...now], ...(done ? { lastVoices: [...rest(lastVoices), ...now] } : {}) });
     this.rest();
   };
 
-  onSecondRead = () => {
-    if (this.state.second) this.set({ second: { ...this.state.second, read: true } });
+  private onLeft = (coach: CoachId, left: Left[]) => this.set({ left: { ...this.state.left, [coach]: left } });
+
+  onSecondRead = (coach: CoachId) => {
+    this.set({ voices: this.state.voices.map((v) => v.coach === coach ? { ...v, read: true } : v) });
     this.rest();
   };
 
-  /** Is the second voice still thinking, or its caption still on the way? */
+  /** Is another AI still thinking, or its caption still on the way? */
   private talking() {
-    const { second } = this.state;
-    return !!second && !(second.done && second.read);
+    return this.state.voices.some((v) => !(v.done && v.read));
   }
 
   /** Close once nothing is left to show. */
@@ -172,7 +192,7 @@ export class Guide {
   dismiss = () => {
     this.run++;
     clearTimeout(this.hideTimer);
-    this.set({ phase: "idle", hint: "", marks: [], second: undefined });
+    this.set({ phase: "idle", hint: "", marks: [], voices: [] });
   };
 
   /** From the quick access menu: get the menu off the screen first. */
@@ -191,12 +211,12 @@ export class Guide {
     const run = ++this.run;
     // Our own drawing must be gone before the screenshot is taken.
     const wasVisible = this.state.phase !== "idle";
-    this.set({ phase: "capturing", run, hintRead: false, hint: "", marks: [], together: false, second: undefined, lastSecond: undefined });
+    this.set({ phase: "capturing", run, hintRead: false, hint: "", marks: [], others: [], voices: [], lastVoices: [] });
     if (wasVisible) await sleep(200);
     this.screen = "same" as Screen; // changes while we wait
     let answer: Answer;
     try {
-      const answering = analyze(currentGame(), question, auto, run);
+      const answering = analyze(currentGame(), question, auto, run, await steamLanguage());
       this.watchScreen(run, !again).catch(console.error);
       answer = await answering;
     } catch (e) {
@@ -219,7 +239,7 @@ export class Guide {
     const marks = this.screen === "moving" ? [] : answer.marks ?? [];
     this.autoAnswer = auto;
     this.set({ lastHint: answer.hint ?? "" });
-    this.show("showing", answer.hint ?? "", marks, answer.seconds);
+    this.show("showing", answer.hint ?? "", marks, answer.seconds, KEEP_SECONDS, answer.lang);
     if (!auto && marks.length && !marks.some((m) => m.step)) this.dropOldMarks(run).catch(console.error);
     if (this.state.hintRead) this.onHintRead(); // it was a short one
   };
@@ -235,7 +255,7 @@ export class Guide {
       this.screen = now.changed ? "moving" : "same";
       if (now.changed && now.settled && mayCancel) {
         this.screen = "replaced";
-        this.set({ hint: "", marks: [], second: undefined });
+        this.set({ hint: "", marks: [], voices: [] });
         await cancel(run);
         return;
       }
@@ -266,13 +286,13 @@ export class Guide {
     }
   }
 
-  show(phase: "showing" | "error", hint: string, marks: Mark[], seconds?: number, duration = KEEP_SECONDS) {
+  show(phase: "showing" | "error", hint: string, marks: Mark[], seconds?: number, duration = KEEP_SECONDS, lang = "") {
     clearTimeout(this.hideTimer);
-    this.set({ phase, hint, marks, seconds });
+    this.set({ phase, lang, hint, marks, seconds });
     this.hideTimer = setTimeout(phase === "error" ? this.endError : this.dismiss, duration * 1000);
   }
 
-  /** The coach failed, but the other one may still have something to say. */
+  /** The coach failed, but the others may still have something to say. */
   private endError = () => {
     if (this.talking()) this.show("showing", "", []), this.onHintRead();
     else this.dismiss();
@@ -286,7 +306,7 @@ export class Guide {
 
   demo = () => {
     Navigation.CloseSideMenus();
-    this.set({ run: ++this.run, hintRead: false, together: false, second: undefined });
+    this.set({ run: ++this.run, hintRead: false, others: [], voices: [] });
     this.show("showing", "这是测试图层：字幕滑过后，圆圈和方框会留在画面上，短按快捷键关闭", [
       { type: "circle", label: "圆圈", x1: 0.12, y1: 0.35, x2: 0.27, y2: 0.6 },
       { type: "box", label: "方框", x1: 0.42, y1: 0.38, x2: 0.6, y2: 0.58 },
