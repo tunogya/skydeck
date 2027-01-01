@@ -21,7 +21,7 @@ Skydeck is a [Decky Loader](https://decky.xyz) plugin. It is not built for one p
 - **Automatic guidance**: looks again when the picture has changed and settled, which suits turn-based games. Off by default. Skydeck turns it off when it detects that you switched games or quit.
 - **The language of the game**: comments, labels and notes are in the language on the game's screen. A picture without text keeps the language used so far in this game, or else that of Steam. A typed question is answered in the language you ask in. You can also fix one language in the settings.
 - **Replies kept in Steam notes**: comments slide by and are gone. To look back, open the game's Steam notes: one note called Skydeck holds the last 30 replies, newest first. Your own notes are left alone.
-- **Game notes**: the coach writes down things like your deck, gear and quest for next time. You can read and clear them.
+- **Game memory**: the coach writes down things like your deck, gear and quest for next time. Clear it in the settings when you start a new run or it got something wrong.
 - **Fitting colours**: words and marks pick colours that stand out from the picture behind them.
 - **Status icon**: the coach's icon sits translucent at the edge of the screen, at the top centre by default. Claude is a crab: walking means thinking, red means something went wrong. Codex and Antigravity have their own logos, which brighten and fade while thinking. If something goes wrong, the reason is written by the icon.
 - **Running low**: when 25% or less of the coach's allowance is left, small text beside the icon says how much.
@@ -63,7 +63,7 @@ That address always points to the newest version. You can also download `skydeck
 | --- | --- |
 | Hold R5 | Look at the current picture |
 | Tap R5 | Cancel the current analysis and clear the advice and marks. Hold again to ask right away. |
-| Skydeck in the quick access menu | Ask a question, switch automatic guidance, reread the last advice, read the notes, change settings |
+| Skydeck in the quick access menu | Ask a question, switch automatic guidance, reread the last advice, change settings |
 
 The game receives R5 too. If that clashes, choose another button in the settings.
 
@@ -95,7 +95,7 @@ The menu is in Chinese, so each setting is listed with its name there.
 - With several AIs commenting together, questions you ask by hand go to all that are ready, and each uses its own allowance. Automatic guidance asks the coach alone.
 - What these companies do with what they receive depends on their terms and the settings of your account. For example, whether Google uses what Antigravity is sent to improve its products depends on the telemetry setting in Antigravity.
 - The AIs can only look and answer. They cannot run commands or read or write files.
-- Local screenshots are deleted after use. The Antigravity CLI keeps a copy of its own; Skydeck puts it in a separate temporary folder and deletes it at the next question or when the program ends, so it does not enter your Antigravity history. The AI's own game notes and the settings are kept on the Deck. They are sent only with a look, and only those of the current game.
+- Local screenshots are deleted after use. The Antigravity CLI keeps a copy of its own; Skydeck puts it in a separate temporary folder and deletes it at the next question or when the program ends, so it does not enter your Antigravity history. The AI's game memory and the settings are kept on the Deck. They are sent only with a look, and only those of the current game.
 - The AIs' replies and the questions you type are written to the game's Steam notes, which Steam syncs to your Steam Cloud. You can switch this off in the settings.
 - Automatic guidance compares pictures on the Deck and asks only after a change, but it still keeps using your allowance.
 

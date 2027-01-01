@@ -117,13 +117,6 @@ const GamePanel: FC<{ state: State }> = ({ state }) => {
       </PanelSectionRow>
     </PanelSection>
 
-    {notes && <PanelSection title="游戏笔记">
-      <PanelSectionRow><div style={{ fontSize: 14, lineHeight: "20px", whiteSpace: "pre-wrap" }}>{notes}</div></PanelSectionRow>
-      <PanelSectionRow>
-        <ButtonItem layout="below" description="开新的一局，或者记错了，可以清空" onClick={() => clearNotes(game).then(setNotes)}>清空笔记</ButtonItem>
-      </PanelSectionRow>
-    </PanelSection>}
-
     <PanelSection title="设置">
       <PanelSectionRow>
         <DropdownItem label="主教练" rgOptions={coachOptions} selectedOption={settings.coach}
@@ -165,6 +158,11 @@ const GamePanel: FC<{ state: State }> = ({ state }) => {
         <TextField label="我在这个游戏里的目标" value={goal ?? settings.goals[game] ?? ""}
           onChange={(e) => setGoal(e.target.value)}
           onBlur={() => goal !== undefined && guide.save("goals", { ...settings.goals, [game]: goal })} />
+      </PanelSectionRow>}
+      {notes && <PanelSectionRow>
+        <ButtonItem layout="below" description="主教练记下的牌组、任务等要点。开新的一局，或者它记错了，可以清空" onClick={() => clearNotes(game).then(setNotes)}>
+          清空 AI 对这个游戏的记忆
+        </ButtonItem>
       </PanelSectionRow>}
       <PanelSectionRow>
         <DropdownItem label="快捷键" description="长按提问，短按取消分析或关闭提示" rgOptions={HOTKEYS} selectedOption={settings.hotkey}
