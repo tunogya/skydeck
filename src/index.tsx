@@ -73,7 +73,7 @@ const Panel: FC = () => {
   const coachOptions = (coaches ?? [{ id: settings.coach, name: NAMES[settings.coach], state: "ready" } as Coach])
     .filter((c) => c.state === "ready" || c.id === settings.coach).map((c) => ({ data: c.id, label: c.name }));
   const others = coaches?.filter((c) => c.state === "ready" && c.id !== settings.coach) ?? [];
-  const inUse = [settings.coach, ...(settings.both ? others.map((c) => c.id) : [])];
+  const inUse = [settings.coach, ...(settings.both && settings.captions ? others.map((c) => c.id) : [])];
   const modelOf = (id: CoachId) => {
     const key = id === "claude" ? "model" : `${id}_model` as const;
     const found = coaches?.find((c) => c.id === id)?.models ?? [];
@@ -119,7 +119,19 @@ const Panel: FC = () => {
           description={<>{coaches ? coaches.map((c) => <div key={c.id}>{coachStatus(c)}</div>) : "正在检测已安装的 AI…"}</>}
           onChange={(o) => guide.save("coach", o.data)} />
       </PanelSectionRow>
-      {others.length > 0 && <PanelSectionRow>
+      <PanelSectionRow>
+        <ToggleField label="圈注" checked={settings.marks} disabled={!settings.captions} onChange={(on) => guide.save("marks", on)}
+          description={settings.captions ? "在画面上画圈、框和顺序编号。关闭后，弹幕会直接说清楚该做什么" : "弹幕已关闭，圈注需要保持打开"} />
+      </PanelSectionRow>
+      <PanelSectionRow>
+        <ToggleField label="弹幕" checked={settings.captions} disabled={!settings.marks} onChange={(on) => guide.save("captions", on)}
+          description={settings.marks ? "关闭后只画圈注。没有东西可圈，或者你打字提问时，仍会用文字回答" : "圈注已关闭，弹幕需要保持打开"} />
+      </PanelSectionRow>
+      <PanelSectionRow>
+        <ToggleField label="固定弹幕" description="弹幕停在画面上方不滑动，短按快捷键关闭，最多停两分钟"
+          checked={settings.pinned} onChange={(on) => guide.save("pinned", on)} />
+      </PanelSectionRow>
+      {others.length > 0 && settings.captions && <PanelSectionRow>
         <ToggleField label="多个 AI 一起发弹幕" checked={settings.both} onChange={(on) => guide.save("both", on)}
           description={<>
             <div>手动提问时，所有可用的 AI 都会回答，各自消耗用量。圈注只由主教练画</div>

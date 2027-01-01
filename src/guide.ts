@@ -28,6 +28,9 @@ export interface Settings {
   hotkey: string;
   crab: string; // where it lives, such as "top-center"
   crab_idle: boolean;
+  marks: boolean; // circles, boxes and numbers; these or the captions are always on
+  captions: boolean;
+  pinned: boolean; // captions stand still instead of sliding by
   interval: number;
   goals: Record<string, string>;
 }
@@ -52,7 +55,8 @@ export interface State {
   lang: string; // language code of the hint and the labels; empty for our own texts
   hint: string;
   lastHint: string; // stays readable in the quick access menu
-  hintRead: boolean; // the hint has slid across the screen
+  hintRead: boolean; // the hint has slid across the screen, or stood there long enough
+  words: boolean; // the hint may be shown; with captions switched off, only when nothing else would be
   run: number;
   marks: Mark[];
   others: CoachId[]; // the AIs that were asked besides the coach; each has a lane in this order
@@ -94,7 +98,7 @@ const MOVING_MS = 8000; // when the picture never settles, ask anyway after this
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export class Guide {
-  state: State = { phase: "idle", lang: "", hint: "", lastHint: "", hintRead: false, run: 0, marks: [], auto: false, looking: false,
+  state: State = { phase: "idle", lang: "", hint: "", lastHint: "", hintRead: false, words: true, run: 0, marks: [], auto: false, looking: false,
     others: [], voices: [], lastVoices: [], problems: {}, left: {},
     colors: { crab: "#d97757", logo: "#ffffff", error: "#ff6b6b", lanes: [LANE, LANE, LANE] } };
   private listeners = new Set<() => void>();
@@ -153,7 +157,7 @@ export class Guide {
 
   private onSecond = (run: number, coach: CoachId, lang: string, hint: string, done: boolean, problem: string) => {
     if (done) this.set({ problems: { ...this.state.problems, [coach]: problem } });
-    if (run !== this.run || this.screen === "replaced") return;
+    if (run !== this.run || this.screen === "replaced" || this.state.settings?.captions === false) return;
     const rest = (voices: Second[]) => voices.filter((v) => v.coach !== coach);
     const { voices, lastVoices } = this.state;
     const read = voices.some((v) => v.coach === coach && v.read);
@@ -174,10 +178,16 @@ export class Guide {
     return this.state.voices.some((v) => !(v.done && v.read));
   }
 
+  /** Is there a pinned caption? It stays until the player closes it, the next question or the time limit. */
+  private pinned(own = true) {
+    const { settings, hint, words, voices } = this.state;
+    return !!settings?.pinned && ((own && words && !!hint) || voices.some((v) => v.hint));
+  }
+
   /** Close once nothing is left to show. */
   private rest() {
     const { phase, hintRead, marks } = this.state;
-    if (phase === "showing" && hintRead && !marks.length && !this.talking()) this.dismiss();
+    if (phase === "showing" && hintRead && !marks.length && !this.talking() && !this.pinned()) this.dismiss();
   }
 
   private onButton = (kind: "hold" | "tap") => {
@@ -186,7 +196,12 @@ export class Guide {
   };
 
   async save<K extends keyof Settings>(key: K, value: Settings[K]) {
-    this.set({ settings: await setSetting(key, value) });
+    const settings = await setSetting(key, value);
+    this.set({ settings });
+    // What was just switched off also leaves the screen.
+    if (key === "marks" && !settings.marks) this.set({ marks: [] });
+    if (key === "captions" && !settings.captions) this.set({ words: false, hintRead: true, voices: [] });
+    this.rest();
   }
 
   dismiss = () => {
@@ -211,7 +226,8 @@ export class Guide {
     const run = ++this.run;
     // Our own drawing must be gone before the screenshot is taken.
     const wasVisible = this.state.phase !== "idle";
-    this.set({ phase: "capturing", run, hintRead: false, hint: "", marks: [], others: [], voices: [], lastVoices: [] });
+    const words = this.state.settings?.captions !== false || !!question.trim();
+    this.set({ phase: "capturing", run, hintRead: false, words, hint: "", marks: [], others: [], voices: [], lastVoices: [] });
     if (wasVisible) await sleep(200);
     this.screen = "same" as Screen; // changes while we wait
     let answer: Answer;
@@ -239,6 +255,10 @@ export class Guide {
     const marks = this.screen === "moving" ? [] : answer.marks ?? [];
     this.autoAnswer = auto;
     this.set({ lastHint: answer.hint ?? "" });
+    if (!this.state.words) {
+      if (marks.length || auto) this.set({ hintRead: true });
+      else this.set({ words: true }); // the player pressed the button and would see nothing at all
+    }
     this.show("showing", answer.hint ?? "", marks, answer.seconds, KEEP_SECONDS, answer.lang);
     if (!auto && marks.length && !marks.some((m) => m.step)) this.dropOldMarks(run).catch(console.error);
     if (this.state.hintRead) this.onHintRead(); // it was a short one
@@ -271,7 +291,7 @@ export class Guide {
       const now = await this.look();
       if (!current() || now.error) return;
       if (now.changed && now.settled) {
-        if (this.state.hintRead && !this.talking()) this.dismiss();
+        if (this.state.hintRead && !this.talking() && !this.pinned()) this.dismiss();
         else this.set({ marks: [] });
       }
     }
@@ -294,11 +314,11 @@ export class Guide {
 
   /** The coach failed, but the others may still have something to say. */
   private endError = () => {
-    if (this.talking()) this.show("showing", "", []), this.onHintRead();
+    if (this.talking() || this.pinned(false)) this.show("showing", "", []), this.onHintRead();
     else this.dismiss();
   };
 
-  /** The hint has left the screen. */
+  /** The hint has left the screen, or a pinned one has been there long enough. */
   onHintRead = () => {
     this.set({ hintRead: true });
     this.rest();
@@ -306,8 +326,9 @@ export class Guide {
 
   demo = () => {
     Navigation.CloseSideMenus();
-    this.set({ run: ++this.run, hintRead: false, others: [], voices: [] });
-    this.show("showing", "这是测试图层：字幕滑过后，圆圈和方框会留在画面上，短按快捷键关闭", [
+    const { marks = true, captions = true, pinned = false } = this.state.settings ?? {};
+    this.set({ run: ++this.run, hintRead: !captions, words: captions, others: [], voices: [] });
+    this.show("showing", `这是测试图层：弹幕${pinned ? "会停在这里" : "滑过一次就消失"}${marks ? "，圈注会留在画面上" : ""}，短按快捷键关闭`, !marks ? [] : [
       { type: "circle", label: "圆圈", x1: 0.12, y1: 0.35, x2: 0.27, y2: 0.6 },
       { type: "box", label: "方框", x1: 0.42, y1: 0.38, x2: 0.6, y2: 0.58 },
     ]);

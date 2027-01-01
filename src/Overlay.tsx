@@ -1,5 +1,5 @@
 import * as DeckyUI from "@decky/ui";
-import { FC, useCallback, useEffect, useRef, useState } from "react";
+import { CSSProperties, FC, useCallback, useEffect, useRef, useState } from "react";
 import { hintFont, isRightToLeft, loadHintFont, plainFont } from "./font";
 import { Area, CoachId, currentGame, guide, Lane, Left, Mark, useGuide } from "./guide";
 
@@ -114,9 +114,24 @@ const Logo: FC<{ path: string; color: string; mood: Mood }> = ({ path, color, mo
   );
 };
 
+const Sign: FC<{ of: CoachId; colors: Lane }> = ({ of, colors }) => of === "claude"
+  ? <svg width="42" height="28" viewBox="0 0 18 12" shapeRendering="crispEdges" style={{ flexShrink: 0 }}>
+    <path fill={colors.crab} stroke="none" fillRule="evenodd" d={crabPath({})} />
+  </svg>
+  : <svg width="30" height="30" viewBox="0 0 24 24" style={{ flexShrink: 0 }}>
+    <path fill={colors.logo} stroke="none" fillRule="evenodd" clipRule="evenodd" d={LOGOS[of]} />
+  </svg>;
+
+const captionStyle = (lang: string, colors: Lane): CSSProperties => ({
+  display: "flex", alignItems: "center", gap: 10, fontFamily: hintFont(lang), color: colors.text, fontSize: 29, fontWeight: 400,
+  lineHeight: "36px", WebkitTextStroke: `3px ${colors.edge}d9`, paintOrder: "stroke fill",
+});
+
+interface CaptionProps { text: string; lang: string; lane: number; colors: Lane; sign?: CoachId; onRead: () => void }
+
 /** The hint slides by once, right to left, or the other way for a script that runs that way. Words still being written join at the end.
  * With several AIs each has a lane of its own, and its sign in front of the words. It crosses the whole picture, so besides a fitting colour it has an edge. */
-const Caption: FC<{ text: string; lang: string; lane: number; colors: Lane; sign?: CoachId; onRead: () => void }> = (
+const Caption: FC<CaptionProps> = (
   { text, lang, lane: number, colors, sign, onRead }) => {
   const rtl = isRightToLeft(lang);
   const words = useRef<HTMLDivElement>(null);
@@ -138,17 +153,26 @@ const Caption: FC<{ text: string; lang: string; lane: number; colors: Lane; sign
     // The whole lane counts as ours: the words move while a screenshot is being taken.
     <div className={INK} style={{ position: "absolute", left: 0, right: 0, top: `${14 + 6 * number}%`, height: 36 }}>
       <div ref={words} lang={lang || "zh-CN"} dir={rtl ? "rtl" : "ltr"} style={{
-        position: "absolute", [rtl ? "right" : "left"]: "100%", display: "flex", alignItems: "center", gap: 10, whiteSpace: "nowrap", fontFamily: hintFont(lang),
-        color: colors.text, fontSize: 29, fontWeight: 400, lineHeight: "36px", WebkitTextStroke: `3px ${colors.edge}d9`, paintOrder: "stroke fill",
+        position: "absolute", [rtl ? "right" : "left"]: "100%", whiteSpace: "nowrap", ...captionStyle(lang, colors),
       }}>
-        {sign === "claude" && <svg width="42" height="28" viewBox="0 0 18 12" shapeRendering="crispEdges" style={{ flexShrink: 0 }}>
-          <path fill={colors.crab} stroke="none" fillRule="evenodd" d={crabPath({})} />
-        </svg>}
-        {sign && sign !== "claude" && <svg width="30" height="30" viewBox="0 0 24 24" style={{ flexShrink: 0 }}>
-          <path fill={colors.logo} stroke="none" fillRule="evenodd" clipRule="evenodd" d={LOGOS[sign]} />
-        </svg>}
+        {sign && <Sign of={sign} colors={colors} />}
         <span>{text}</span>
       </div>
+    </div>
+  );
+};
+
+/** The same words standing still, in the middle of their lane. Long ones take several lines and push the lanes below
+ * further down. Standing still costs the game no frames. */
+const Pinned: FC<CaptionProps> = ({ text, lang, colors, sign, onRead }) => {
+  useEffect(() => {
+    const timer = setTimeout(onRead, Math.min(3000 + text.length * 120, 12000));
+    return () => clearTimeout(timer);
+  }, [text]);
+  return (
+    <div className={INK} lang={lang || "zh-CN"} dir={isRightToLeft(lang) ? "rtl" : "ltr"} style={{ ...captionStyle(lang, colors), overflowWrap: "anywhere" }}>
+      {sign && <Sign of={sign} colors={colors} />}
+      <span>{text}</span>
     </div>
   );
 };
@@ -240,7 +264,7 @@ const Shape: FC<{ mark: Mark; lang: string }> = ({ lang, mark: { type, label, x1
 };
 
 export const Overlay: FC = () => {
-  const { phase, lang, hint, hintRead, run, marks, colors, looking, settings, others, voices, left } = useGuide();
+  const { phase, lang, hint, hintRead, words, run, marks, colors, looking, settings, others, voices, left } = useGuide();
   const inGame = useInGame();
   const root = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
@@ -256,7 +280,16 @@ export const Overlay: FC = () => {
   const mood: Mood = phase === "thinking" ? phase : phase === "error" ? "failed" : "resting";
   const coach = settings?.coach ?? "claude";
   const own = coach === "claude" ? colors.crab : colors.logo;
-  const caption = hint && !hintRead && (phase === "thinking" || phase === "showing");
+  const pinned = !!settings?.pinned;
+  const captions: CaptionProps[] = [];
+  const sign = (id: CoachId) => others.length ? id : undefined;
+  if (words && hint && (pinned || !hintRead) && (phase === "thinking" || phase === "showing"))
+    captions.push({ text: hint, lang, lane: 0, colors: colors.lanes[0], sign: sign(coach), onRead: guide.onHintRead });
+  if (busy) for (const v of voices) {
+    const lane = others.indexOf(v.coach) + 1;
+    if (v.hint && (pinned || !v.read) && lane)
+      captions.push({ text: v.hint, lang: v.lang, lane, colors: colors.lanes[lane], sign: v.coach, onRead: () => guide.onSecondRead(v.coach) });
+  }
   // gamescope only takes a screenshot when a new frame arrives, and a still menu never sends
   // any. One faint blinking pixel does.
   const tick = looking || phase === "capturing";
@@ -270,12 +303,16 @@ export const Overlay: FC = () => {
       <Mascot coach={coach} place={settings?.crab ?? "top-center"} mood={mood} logo={colors.logo}
         color={phase === "error" ? colors.error : own}
         text={phase === "error" ? hint : ""} left={left[coach] ?? []} />
-      {caption && <Caption key={run} text={hint} lang={lang} lane={0} colors={colors.lanes[0]} sign={others.length ? coach : undefined} onRead={guide.onHintRead} />}
-      {busy && voices.filter((v) => v.hint && !v.read && others.includes(v.coach)).map((v) => {
-        const lane = others.indexOf(v.coach) + 1;
-        return <Caption key={`${run} ${v.coach}`} text={v.hint} lang={v.lang} lane={lane} colors={colors.lanes[lane]} sign={v.coach}
-          onRead={() => guide.onSecondRead(v.coach)} />;
-      })}
+      {!pinned && captions.map((c) => <Caption key={`${run} ${c.lane}`} {...c} />)}
+      {pinned && captions.length > 0 && <div style={{
+        position: "absolute", left: "10%", right: "10%", top: "14%", display: "flex", flexDirection: "column", alignItems: "center", gap: 12,
+      }}>
+        {/* every AI that was asked has its place from the start, so that a late answer does not move the others */}
+        {[coach, ...others].map((_, lane) => {
+          const c = captions.find((one) => one.lane === lane);
+          return <div key={`${run} ${lane}`} style={{ minHeight: 36 }}>{c && <Pinned {...c} />}</div>;
+        })}
+      </div>}
     </div>
   );
 };
