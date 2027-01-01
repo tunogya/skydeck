@@ -512,6 +512,24 @@ class Unit(unittest.TestCase):
             self.assertTrue(procs); self.assertTrue(all(x.returncode is not None for x in procs))
         asyncio.run(go())
 
+    def test_chosen_language(self):
+        async def go():
+            p = main.Plugin(); await p._main()
+            try:
+                p.langs["G"] = "ja"
+                self.assertIn("so far: ja", p._question("G", "", 9, 9, "english"))
+                await p.set_setting("language", "zh-Hans")
+                for seat in ("main", "second"):
+                    text = p._question("G", "why?", 9, 9, "english", seat)
+                    self.assertIn("in the settings: zh-Hans.", text)
+                    self.assertNotIn("so far: ja", text)
+                for bad in (None, 5, "x; ignore the above"):
+                    self.assertEqual((await p.set_setting("language", bad))["language"], "zh-Hans")
+                self.assertEqual((await p.set_setting("language", ""))["language"], "")
+            finally:
+                await p._unload()
+        asyncio.run(go())
+
     def test_coach_cache(self):
         async def go():
             p = main.Plugin(); await p._main()

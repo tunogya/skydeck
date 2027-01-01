@@ -1,6 +1,7 @@
 import { addEventListener, callable, removeEventListener } from "@decky/api";
 import { Navigation, Router } from "@decky/ui";
 import { useEffect, useState } from "react";
+import { noteReply } from "./steamNotes";
 
 export interface Mark {
   type: "circle" | "box";
@@ -31,6 +32,8 @@ export interface Settings {
   marks: boolean; // circles, boxes and numbers; these or the captions are always on
   captions: boolean;
   pinned: boolean; // captions stand still instead of sliding by
+  steam_notes: boolean; // write the replies down in the game's Steam notes
+  language: string; // to answer in; empty: that of the game
   interval: number;
   goals: Record<string, string>;
 }
@@ -51,7 +54,7 @@ interface Look { changed?: boolean; settled?: boolean; error?: string }
 /** x1, y1, x2, y2 as fractions of the screen */
 export type Area = [number, number, number, number];
 export interface State {
-  game: { id: number; name: string };
+  game: { id: number; name: string; shortcut: boolean }; // shortcut: added to Steam by the player
   phase: "idle" | "capturing" | "thinking" | "showing" | "error";
   lang: string; // language code of the hint and the labels; empty for our own texts
   hint: string;
@@ -63,6 +66,7 @@ export interface State {
   others: CoachId[]; // the AIs that were asked besides the coach; each has a lane in this order
   voices: Second[];
   lastVoices: Second[];
+  notesFailed?: boolean; // the last reply could not be written to the Steam notes
   problems: Partial<Record<CoachId, string>>; // of those others
   left: Partial<Record<CoachId, Left[]>>; // as of the last answer
   seconds?: number;
@@ -86,7 +90,7 @@ const stopWorker = callable<[], void>("stop_worker");
 
 const currentGame = () => {
   const app = Router.MainRunningApp;
-  return { id: app?.appid ?? 0, name: app?.display_name ?? "" };
+  return { id: app?.appid ?? 0, name: app?.display_name ?? "", shortcut: !!(app as { BIsShortcut?(): boolean } | undefined)?.BIsShortcut?.() };
 };
 /** Only for a game that shows no text: the coach otherwise reads the language off the screen. */
 const steamLanguage = async (): Promise<string> => {
@@ -112,6 +116,7 @@ export class Guide {
   private asking: "auto" | "manual" | false = false;
   private pending?: { run: number; answer: Promise<Answer> }; // a dismissed request may still be releasing the backend
   private lastAsked = 0;
+  private question = ""; // of the current run
   private autoAnswer = false; // the answer on screen came from auto mode
   private changedSince = 0;
   private failedLooks = 0;
@@ -189,8 +194,19 @@ export class Guide {
     const read = voices.some((v) => v.coach === coach && v.read);
     const now: Second[] = done && !hint ? [] : [{ coach, lang, hint, done, read }];
     this.set({ voices: [...rest(voices), ...now], ...(done ? { lastVoices: [...rest(lastVoices), ...now] } : {}) });
+    if (done && hint) this.note(coach, hint);
     this.rest();
   };
+
+  /** Captions pass quickly; the Steam notes keep them. */
+  private note(coach: CoachId, hint: string) {
+    const { game, settings } = this.state;
+    if (!settings?.steam_notes || !game.name) return;
+    noteReply(game, NAMES[coach], hint, this.question).then(() => this.set({ notesFailed: false }), (e) => {
+      console.error("[Skydeck] could not write the Steam notes", e);
+      this.set({ notesFailed: true });
+    });
+  }
 
   private onLeft = (coach: CoachId, left: Left[]) => this.set({ left: { ...this.state.left, [coach]: left } });
 
@@ -258,6 +274,8 @@ export class Guide {
     this.lastAsked = Date.now();
     clearTimeout(this.hideTimer);
     const run = ++this.run;
+    this.question = question;
+    const coach = this.state.settings?.coach ?? "claude";
     // Our own drawing must be gone before the screenshot is taken.
     const wasVisible = this.state.phase !== "idle";
     const words = this.state.settings?.captions !== false || !!question.trim();
@@ -294,6 +312,7 @@ export class Guide {
     const marks = this.screen === "moving" ? [] : answer.marks ?? [];
     this.autoAnswer = auto;
     this.set({ lastHint: answer.hint ?? "" });
+    if (answer.hint) this.note(coach, answer.hint);
     if (!this.state.words) {
       if (marks.length || auto) this.set({ hintRead: true });
       else this.set({ words: true }); // the player pressed the button and would see nothing at all

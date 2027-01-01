@@ -6,15 +6,15 @@ import { runInNewContext } from "node:vm";
 import ts from "typescript";
 
 // Run the real Guide with Steam, React and Decky's RPC bridge replaced at the module boundary.
-const source = readFileSync(new URL("../src/guide.ts", import.meta.url), "utf8");
-const { outputText } = ts.transpileModule(source, {
+const compile = name => ts.transpileModule(readFileSync(new URL(`../src/${name}.ts`, import.meta.url), "utf8"), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
-});
+}).outputText;
+const outputText = compile("guide"), notesText = compile("steamNotes");
 
 function setup(t, overrides = {}) {
   t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
   const router = { MainRunningApp: { appid: 1, display_name: "Game" } };
-  const requests = [], cancelled = [], events = {};
+  const requests = [], cancelled = [], events = {}, noted = [];
   const rpc = {
     get_settings: async () => ({ captions: true }),
     analyze: (game, question, auto, run) => new Promise(resolve => requests.push({ game, question, auto, run, resolve })),
@@ -32,6 +32,7 @@ function setup(t, overrides = {}) {
     },
     "@decky/ui": { Router: router, Navigation: { CloseSideMenus() {} } },
     react: {},
+    "./steamNotes": { noteReply: async (game, ...reply) => { noted.push([game.name, ...reply]); } },
   };
   const exports = {};
   runInNewContext(outputText, {
@@ -41,7 +42,7 @@ function setup(t, overrides = {}) {
   const guide = exports.guide;
   guide.start();
   t.after(() => guide.stop());
-  return { router, guide, requests, cancelled, events };
+  return { router, guide, requests, cancelled, events, noted };
 }
 
 test("tap cancels and a new hold waits for the backend without losing the request", async t => {
@@ -169,4 +170,78 @@ test("switching off automatic guidance cancels an automatic request but leaves m
   requests[1].resolve({ hint: "requested" });
   await manual;
   assert.equal(guide.state.hint, "requested");
+});
+
+test("the replies of every AI go to the Steam notes, unless switched off or dismissed", async t => {
+  const { guide, requests, events, noted } = setup(t, { get_settings: async () => ({ captions: true, coach: "claude", steam_notes: true }) });
+  await nextTurn();
+  const first = guide.ask("why?");
+  await nextTurn();
+  events.captured(false, {}, ["codex"], requests[0].run);
+  events.second(requests[0].run, "codex", "en", "half", false, "");
+  events.second(requests[0].run, "codex", "en", "half of it", true, "");
+  requests[0].resolve({ hint: "because" });
+  await first;
+  assert.deepEqual(noted, [["Game", "Codex", "half of it", "why?"], ["Game", "Claude", "because", "why?"]]);
+  const dismissed = guide.ask();
+  t.mock.timers.tick(200); // our drawing leaves the screen first
+  await nextTurn();
+  events.button("tap");
+  requests[1].resolve({ hint: "late" });
+  await dismissed;
+  guide.state.settings.steam_notes = false;
+  const off = guide.ask();
+  t.mock.timers.tick(200);
+  await nextTurn();
+  requests[2].resolve({ hint: "off" });
+  await off;
+  assert.equal(noted.length, 2);
+});
+
+/** Steam's store of notes and its page cache, as far as the plugin uses them. */
+function steam(notes, found = true) {
+  const saved = [], cached = new Map();
+  class Base {
+    NewNote(parent, title) { return { id: "x", title, content: "", not_persisted: true, ...("appid" in parent ? parent : { shortcut_name: parent.shortcut }) }; }
+    async GetGameNotesList() { return notes.slice(); }
+    async SaveGameNote(note, title, content) {
+      saved.push(note);
+      const i = notes.findIndex(n => n.id === note.id);
+      if (i < 0) notes.push({ ...note, title, content }); else notes[i] = { ...notes[i], title, content };
+    }
+  }
+  class Store extends Base { static Get() { return new Store(); } SyncFromServer() {} }
+  const client = { setQueryData: (key, update) => cached.set(key.join("/"), update(cached.get(key.join("/")))) };
+  const exports = {};
+  runInNewContext(notesText, { exports, console, document: { getElementById: () => ({}) }, require: () => ({
+    findModuleExport: filter => found ? [null, {}, class { static Get() {} }, Store].find(filter) : undefined,
+    getReactRoot: () => ({ memoizedProps: { client } }), findInReactTree: (node, filter) => filter(node) ? node : undefined,
+  }) });
+  return { ...exports, notes, saved, cached };
+}
+
+test("a reply is added on top of our own Steam note and leaves the player's notes alone", async () => {
+  const own = { id: "abc", appid: 7, title: "Mine", content: "[p][b]x[/b][/p]" };
+  const { noteReply, notes, saved, cached } = steam([own]);
+  cached.set("GameNotes/NotesByAppID/7", [own]);
+  const game = { id: 7, name: "Game", shortcut: false };
+  await Promise.all([noteReply(game, "Claude", "play [A]\nthen \\B"), noteReply(game, "Codex", "second", "why [now]?")]);
+  assert.equal(notes.length, 2);
+  assert.deepEqual(notes[0], { id: "abc", appid: 7, title: "Mine", content: "[p][b]x[/b][/p]" });
+  assert.equal(notes[1].title, "Skydeck");
+  assert.match(notes[1].content, /^\[p\]\[b\][-\d]+ [:\d]+ · Codex\[\/b\]\[\/p\]\[p\]\[i\]why \\\[now\\\]\?\[\/i\]\[\/p\]\[p\]second\[\/p\]\[p\]\[b\].* · Claude\[\/b\]\[\/p\]\[p\]play \\\[A\\\]\[\/p\]\[p\]then \\\\B\[\/p\]$/);
+  assert.ok(saved.every(n => n.id === "skydeck" && !("not_persisted" in n)));
+  assert.deepEqual(Array.from(cached.get("GameNotes/NotesByAppID/7"), n => n.id), ["abc", "skydeck"]);
+});
+
+test("the Steam note keeps the last 30 replies, also of a game that is not from Steam", async () => {
+  const { noteReply, notes } = steam([]);
+  for (let i = 0; i < 32; i++) await noteReply({ id: 3e9, name: " My Game ", shortcut: true }, "Claude", `reply ${i}.`);
+  assert.equal(notes[0].shortcut_name, "My Game");
+  assert.equal(notes[0].content.split("[b]").length - 1, 30);
+  assert.ok(notes[0].content.includes("reply 31.") && !notes[0].content.includes("reply 1."));
+});
+
+test("without Steam's store nothing is written", async () => {
+  await assert.rejects(steam([], false).noteReply({ id: 1, name: "G", shortcut: false }, "Claude", "x"));
 });

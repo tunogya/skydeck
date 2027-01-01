@@ -42,11 +42,14 @@ DEFAULTS = {
     "marks": True,  # circles, boxes and numbers
     "captions": True,  # one of these two is always on, else there would be nothing to see
     "pinned": False,  # captions stand still instead of sliding by
+    "steam_notes": True,  # write the replies down in the game's Steam notes
+    "language": "",  # to answer in; empty: that of the game
     "goals": {},
 }
 
 # Shared word for word, so that two AIs looking at the same picture come to the same language.
 LANGUAGE_RULE = """- lang: the language you write in, as a BCP 47 code such as en, ja, ko, ru, pt-BR, zh-Hans or zh-Hant. Decide it first, then write every other text in it. Take the first of these that applies:
+  0. The player chose a language in the settings: always that one, also when they ask in another or the notes are in another. Give the names of things on the screen as they are written there, so that the player finds them.
   1. The player typed a question: the language of that question, unless it is only a name or too short to tell.
   2. The game's own text in the screenshot: the language that most of its sentences, menus and buttons are in. Logos, names, a few foreign words, chat between players and anything drawn by other programs do not count. If a language used so far is given, change it only when nearly all of the game's text is clearly in another one.
   3. No such text, or you can't tell: the language used so far, else the language of Steam.
@@ -1154,7 +1157,9 @@ class Plugin:
         if key not in DEFAULTS or (key == "model" and value not in MODELS) or (key == "effort" and value not in EFFORTS) or (
                 key == "coach" and value not in COACHES) or (key in ("codex_model", "antigravity_model") and not isinstance(value, str)):
             return self.settings
-        if key in ("marks", "captions", "pinned") and not isinstance(value, bool):
+        if key == "language" and value != clean_lang(value):
+            return self.settings
+        if key in ("marks", "captions", "pinned", "steam_notes") and not isinstance(value, bool):
             return self.settings
         if value is False and key in ("marks", "captions") and not self.settings["captions" if key == "marks" else "marks"]:
             return self.settings  # one of them stays
@@ -1305,7 +1310,10 @@ class Plugin:
 
     def _question(self, game, question, width, height, steam_lang, seat="main"):
         text = [f"Screenshot size: {width}x{height} pixels. Game: {game or 'none, this is the Steam menu'}."]
-        text.append(f"Language used so far: {self.langs.get(game) or 'none yet'}. Language of Steam: {steam_lang}.")
+        if self.settings["language"]:
+            text.append(f"The player chose this language in the settings: {self.settings['language']}.")
+        else:
+            text.append(f"Language used so far: {self.langs.get(game) or 'none yet'}. Language of Steam: {steam_lang}.")
         if goal := str(self.settings["goals"].get(game, "")).strip():
             text.append(f"The player's overall goal: {goal}")
         if notes := self.notes.get(game):
@@ -1376,7 +1384,7 @@ class Plugin:
             notes = answer.pop("notes")
             if notes and epoch == self.notes_epoch:
                 self._save_notes(game, notes)
-            if answer["lang"] and not question.strip():  # a typed question may be in a language of its own
+            if answer["lang"] and not question.strip() and not self.settings["language"]:  # neither says what the game is in
                 self.langs[game] = answer["lang"]
             self.last_hint = (game, answer["hint"], time.monotonic())
             answer["seconds"] = round(time.monotonic() - started, 1)

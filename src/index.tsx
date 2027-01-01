@@ -31,6 +31,13 @@ const PLACES = [
   { data: "top-left", label: "左上角" },
   { data: "top-right", label: "右上角" },
 ];
+const LANGUAGES = [
+  { data: "", label: "跟随游戏" },
+  { data: "zh-Hans", label: "简体中文" }, { data: "zh-Hant", label: "繁體中文" }, { data: "en", label: "English" },
+  { data: "ja", label: "日本語" }, { data: "ko", label: "한국어" }, { data: "de", label: "Deutsch" },
+  { data: "es", label: "Español" }, { data: "fr", label: "Français" }, { data: "pt-BR", label: "Português (Brasil)" },
+  { data: "ru", label: "Русский" }, { data: "vi", label: "Tiếng Việt" },
+];
 const HOTKEYS = [...["L4", "L5", "R4", "R5"].map((b) => ({ data: b, label: `长按 ${b}` })), { data: "none", label: "关闭" }];
 
 const UPDATE_URL = "https://github.com/tunogya/skydeck/releases/latest/download/skydeck.zip";
@@ -64,7 +71,7 @@ const Panel: FC = () => {
 };
 
 const GamePanel: FC<{ state: State }> = ({ state }) => {
-  const { settings, auto, lastHint, seconds, lastVoices, problems, game: { name: game } } = state;
+  const { settings, auto, lastHint, seconds, lastVoices, problems, notesFailed, game: { name: game } } = state;
   const [question, setQuestion] = useState("");
   const [goal, setGoal] = useState<string>();
   const [notes, setNotes] = useState("");
@@ -134,6 +141,17 @@ const GamePanel: FC<{ state: State }> = ({ state }) => {
       <PanelSectionRow>
         <ToggleField label="固定弹幕" description="弹幕停在画面上方不滑动，短按快捷键关闭，最多停两分钟"
           checked={settings.pinned} onChange={(on) => guide.save("pinned", on)} />
+      </PanelSectionRow>
+      <PanelSectionRow>
+        <ToggleField label="回复写进 Steam 笔记" checked={settings.steam_notes} onChange={(on) => guide.save("steam_notes", on)}
+          description={<>
+            <div>每个游戏一条名为 Skydeck 的笔记，保留最近 30 条回复，会随 Steam 云同步</div>
+            {settings.steam_notes && notesFailed && <div>上次没写进去，可能是这个 Steam 版本不支持</div>}
+          </>} />
+      </PanelSectionRow>
+      <PanelSectionRow>
+        <DropdownItem label="回答语言" description="弹幕、标签和笔记用的语言" rgOptions={LANGUAGES} selectedOption={settings.language}
+          onChange={(o) => guide.save("language", o.data)} />
       </PanelSectionRow>
       {others.length > 0 && settings.captions && <PanelSectionRow>
         <ToggleField label="多个 AI 一起发弹幕" checked={settings.both} onChange={(on) => guide.save("both", on)}
