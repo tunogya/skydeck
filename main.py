@@ -3,6 +3,7 @@ import asyncio
 import base64
 import contextlib
 import json
+import math
 import os
 import re
 import select
@@ -133,11 +134,85 @@ def ffmpeg(path, *args):
 
 
 def thumbnail(path):
-    return ffmpeg(path, "-vf", f"scale={THUMB_W}:{THUMB_H}:flags=area,format=gray", "-f", "rawvideo")
+    """THUMB_W x THUMB_H cells, three bytes each: red, green, blue."""
+    return ffmpeg(path, "-vf", f"scale={THUMB_W}:{THUMB_H}:flags=area,format=rgb24", "-f", "rawvideo")
+
+
+def grey(thumb):
+    return bytes((299 * r + 587 * g + 114 * b) // 1000 for r, g, b in zip(thumb[::3], thumb[1::3], thumb[2::3]))
+
+
+# Colours for our words, favourite first. Crab and words share one; the sliding hint also has an edge.
+CRAB_COLORS = ("#d97757", "#ff9466", "#ffb394", "#8a3216", "#fff1ea", "#2e1008")
+ERROR_COLORS = ("#ff6b6b", "#ff8f8f", "#ffb8b8", "#a01212", "#fff0f0", "#3a0505")
+HINT_COLORS = ("#ffffff", "#1c0f0a")
+READABLE = 3.5  # contrast; large bold text needs 3 (WCAG)
+MARK_COLORS = ("#ffd23f", "#3fe0ff", "#ff6ad5", "#8dff5a", "#ffffff")
+DISTINCT = 50  # distance between two colours (CIE Lab) from which a thin line is easy to spot
+HINT_AREA = (0, 0.14, 1, 0.19)
+CRAB_AREAS = {
+    "top-center": (0.36, 0.05, 0.64, 0.1), "middle-left": (0, 0.45, 0.26, 0.55),
+    "top-left": (0, 0, 0.26, 0.09), "top-right": (0.74, 0, 1, 0.09),
+    "bottom-left": (0, 0.91, 0.26, 1), "bottom-right": (0.74, 0.91, 1, 1),
+}
+
+
+def luminance(r, g, b):
+    def linear(v):
+        v /= 255
+        return v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4
+    return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
+
+
+def lab(r, g, b):
+    r, g, b = ((v / 255 / 12.92) if v <= 10 else ((v / 255 + 0.055) / 1.055) ** 2.4 for v in (r, g, b))
+    x, y, z = ((t ** (1 / 3)) if t > 0.008856 else 7.787 * t + 16 / 116 for t in (
+        (0.4124 * r + 0.3576 * g + 0.1805 * b) / 0.9505,
+        0.2126 * r + 0.7152 * g + 0.0722 * b,
+        (0.0193 * r + 0.1192 * g + 0.9505 * b) / 1.089))
+    return 116 * y - 16, 500 * (x - y), 200 * (y - z)
+
+
+def color_marks(marks, thumb):
+    """Give each mark a line colour unlike the picture along its edge. Each is judged alone, so that it
+    keeps its colour while further marks arrive."""
+    for m in marks:
+        left, right = (min(int(m[k] * THUMB_W), THUMB_W - 1) for k in ("x1", "x2"))
+        top, bottom = (min(int(m[k] * THUMB_H), THUMB_H - 1) for k in ("y1", "y2"))
+        edge = {(x, y) for x in range(left, right + 1) for y in (top, bottom)}
+        edge |= {(x, y) for y in range(top, bottom + 1) for x in (left, right)}
+        cells = [lab(*thumb[3 * (y * THUMB_W + x):][:3]) for x, y in edge]
+
+        def distance(color):
+            own = lab(*bytes.fromhex(color[1:]))
+            return sorted(math.dist(own, c) for c in cells)[len(cells) // 5]
+        m["color"] = next((c for c in MARK_COLORS if distance(c) >= DISTINCT), None) or max(MARK_COLORS, key=distance)
+    return marks
+
+
+def readable_color(thumb, area, colors):
+    """The first colour that stands out from nearly all of this part of the picture, else the best one."""
+    x1, y1, x2, y2 = area
+    cells = [luminance(*thumb[3 * (y * THUMB_W + x):][:3])
+             for y in range(int(y1 * THUMB_H), max(int(y2 * THUMB_H), int(y1 * THUMB_H) + 1))
+             for x in range(int(x1 * THUMB_W), int(x2 * THUMB_W))]
+
+    def contrast(color):
+        own = luminance(*bytes.fromhex(color[1:]))
+        all_cells = sorted((max(own, c) + 0.05) / (min(own, c) + 0.05) for c in cells)
+        return all_cells[len(all_cells) // 5]  # a few small bright or dark spots do not matter
+    return next((c for c in colors if contrast(c) >= READABLE), None) or max(colors, key=contrast)
+
+
+def pick_colors(thumb, place):
+    area = CRAB_AREAS.get(place, CRAB_AREAS["top-center"])
+    hint = readable_color(thumb, HINT_AREA, HINT_COLORS)
+    return {"crab": readable_color(thumb, area, CRAB_COLORS), "error": readable_color(thumb, area, ERROR_COLORS),
+            "hint": hint, "edge": next(c for c in HINT_COLORS if c != hint)}
 
 
 async def capture():
-    """Return (jpeg bytes, width, height, small grey thumbnail)."""
+    """Return (jpeg bytes, width, height, small colour thumbnail)."""
     async with screenshot(5) as path:
         if not path:
             raise GuideError("截图失败，请确认正处于游戏模式")
@@ -148,9 +223,9 @@ async def capture():
 
 
 async def glance():
-    """Just the thumbnail; None when the screen has not drawn anything new."""
+    """Just the thumbnail, in grey; None when the screen has not drawn anything new."""
     async with screenshot(1.5) as path:
-        return await thumbnail(path) if path else None
+        return grey(await thumbnail(path)) if path else None
 
 
 def png_complete(path):
@@ -560,14 +635,15 @@ class Plugin:
         started = time.monotonic()
         try:
             jpeg, width, height, thumb = await capture()
-            self.asked_thumb = self.prev_thumb = thumb
+            self.asked_thumb = self.prev_thumb = grey(thumb)
             self.prev_covered = []
-            await decky.emit("captured", auto)
+            await decky.emit("captured", auto, pick_colors(thumb, self.settings["crab"]))
             epoch, shown, first = self.notes_epoch, None, None
 
             async def on_text(so_far):
                 nonlocal shown, first
-                partial = parse_partial(so_far, width, height)
+                hint, marks = parse_partial(so_far, width, height)
+                partial = hint, color_marks(marks, thumb)
                 if partial != shown and any(partial):
                     first = first or time.monotonic() - started
                     shown = partial
@@ -582,6 +658,7 @@ class Plugin:
             if text is None:
                 return {"cancelled": True}
             answer = parse_answer(text, width, height)
+            color_marks(answer["marks"], thumb)
             notes = answer.pop("notes")
             if notes and epoch == self.notes_epoch:
                 self._save_notes(game, notes)

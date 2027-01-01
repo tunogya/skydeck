@@ -77,6 +77,38 @@ class Unit(unittest.TestCase):
         self.assertEqual(main.difference(old, bytes(new), [[10 / w, 10 / h, 30 / w, 20 / h]]), 0)
         self.assertEqual(main.difference(old, bytes(new), [[0, 0, 1, 1]]), 0)
 
+    def test_colors(self):
+        """Words stand out from any plain picture; ours are kept where they already do."""
+        def plain(*rgb): return bytes(rgb) * (main.THUMB_W * main.THUMB_H)
+        def contrast(color, rgb):
+            a, b = sorted((main.luminance(*bytes.fromhex(color[1:])), main.luminance(*rgb)))
+            return (b + .05) / (a + .05)
+        for rgb in ((0, 0, 0), (255, 255, 255), (190, 230, 255), (217, 119, 87), (255, 107, 107), (128, 128, 128), (255, 210, 60), (40, 70, 85)):
+            for name, color in main.pick_colors(plain(*rgb), "top-center").items():
+                if name != "edge":
+                    self.assertGreaterEqual(contrast(color, rgb), main.READABLE, (name, color, rgb))
+        dark = main.pick_colors(plain(0, 0, 0), "top-center")
+        self.assertEqual(dark, {"crab": "#d97757", "error": "#ff6b6b", "hint": "#ffffff", "edge": "#1c0f0a"})
+        self.assertEqual(main.pick_colors(plain(255, 255, 255), "top-center")["hint"], "#1c0f0a")
+        half = bytes(3 * main.THUMB_W * 20) + b"\xff" * (3 * main.THUMB_W * 20)  # dark above, bright below
+        self.assertNotEqual(main.pick_colors(half, "top-left")["error"], main.pick_colors(half, "bottom-left")["error"])
+        self.assertEqual(len(main.grey(half)), main.THUMB_W * main.THUMB_H)
+
+    def test_mark_colors(self):
+        """Yellow unless the edge lies on something like it; a mark keeps its colour when more arrive."""
+        def plain(*rgb): return bytes(rgb) * (main.THUMB_W * main.THUMB_H)
+        mark = {"type": "box", "label": "", "x1": .2, "y1": .2, "x2": .5, "y2": .6}
+        def color(thumb, **k): return main.color_marks([{**mark, **k}], thumb)[0]["color"]
+        self.assertEqual(color(plain(20, 30, 25)), main.MARK_COLORS[0])
+        for rgb in ((255, 210, 60), (255, 190, 80), (230, 200, 120), (255, 255, 255), (60, 220, 255), (255, 106, 213), (141, 255, 90)):
+            got = color(plain(*rgb))
+            self.assertGreaterEqual(main.math.dist(main.lab(*bytes.fromhex(got[1:])), main.lab(*rgb)), main.DISTINCT, rgb)
+        half = bytes(3 * main.THUMB_W * 20) + bytes((255, 210, 60)) * (main.THUMB_W * 20)
+        low = {**mark, "y1": .6, "y2": .9}
+        alone, both = main.color_marks([dict(mark, y2=.4)], half), main.color_marks([dict(mark, y2=.4), low], half)
+        self.assertEqual(alone[0], both[0]); self.assertNotEqual(both[0]["color"], both[1]["color"])
+        self.assertTrue(color(half, x1=1, x2=1, y1=1, y2=1))  # a point in the last corner
+
     def test_look(self):
         dark, light = bytes(main.THUMB_W * main.THUMB_H), bytes([200]) * (main.THUMB_W * main.THUMB_H)
         shots = [dark, light, light, None]
@@ -104,7 +136,7 @@ class Unit(unittest.TestCase):
         os.chmod(exe, 0o755)
 
         async def fake_capture():
-            return b"jpeg", 100, 100, b"x"
+            return b"jpeg", 100, 100, bytes(3 * main.THUMB_W * main.THUMB_H)
 
         async def go():
             p = main.Plugin(); await p._main()
@@ -171,7 +203,7 @@ class Live(unittest.TestCase):
             jpeg = await main.run("/usr/bin/ffmpeg", "-v", "error", "-f", "lavfi", "-i",
                                   "color=c=0x305030:s=1280x800,drawbox=x=900:y=200:w=200:h=400:color=red:t=fill",
                                   "-frames:v", "1", "-f", "mjpeg", "-")
-            return (jpeg, *main.jpeg_size(jpeg), bytes(main.THUMB_W * main.THUMB_H))
+            return (jpeg, *main.jpeg_size(jpeg), bytes(3 * main.THUMB_W * main.THUMB_H))
 
         async def go():
             p = main.Plugin(); await p._main()
@@ -187,7 +219,7 @@ class Live(unittest.TestCase):
                     for k, want in (("x1", 900/1280), ("y1", .25), ("x2", 1100/1280), ("y2", .75)):
                         self.assertAlmostEqual(m[k], want, delta=.04)
                 self.assertIs(p.worker, first)
-                self.assertEqual(events.count(("captured", False)), 2)
+                self.assertEqual(len([e for e in events if e[0] == "captured"]), 2)
             finally:
                 main.capture = real
                 pid = p.worker.proc.pid
