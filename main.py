@@ -385,17 +385,48 @@ def is_blank(thumb):
     return sum(abs(cell - middle) <= BLANK_SHADE for cell in thumb) >= BLANK * len(thumb)
 
 
-def difference(old, new, covered=(), restless=()):
-    """Share (0..1) of the screen that looks different. Our own drawing, `covered`, does not count, nor do `restless` cells."""
-    if not old or len(old) != len(new):
-        return 1.0
+def hidden_cells(covered, restless):
     hidden = set(restless)
     for x1, y1, x2, y2 in covered:
         for y in range(max(int(y1 * THUMB_H) - 1, 0), min(int(y2 * THUMB_H) + 2, THUMB_H)):
             hidden.update(range(y * THUMB_W + max(int(x1 * THUMB_W) - 1, 0),
                                 y * THUMB_W + min(int(x2 * THUMB_W) + 2, THUMB_W)))
+    return hidden
+
+
+def difference(old, new, covered=(), restless=()):
+    """Share (0..1) of the screen that looks different. Our own drawing, `covered`, does not count, nor do `restless` cells."""
+    if not old or len(old) != len(new):
+        return 1.0
+    hidden = hidden_cells(covered, restless)
     seen = [abs(a - b) >= CELL_CHANGED for i, (a, b) in enumerate(zip(old, new)) if i not in hidden]
     return sum(seen) / len(seen) if seen else 0.0
+
+
+def target_changed(old, new, targets, covered, restless):
+    """A card or menu item can move away without changing much of the whole screen."""
+    if not targets or not old or len(old) != len(new):
+        return False
+    hidden = hidden_cells(covered, restless)
+
+    def middle(a, b, size):
+        # Only the inner 60% in each direction, clear of even a round outline.
+        lo, hi = round((0.8 * a + 0.2 * b) * size), round((0.2 * a + 0.8 * b) * size)
+        if lo >= hi:
+            lo = min(size - 1, int((a + b) * 0.5 * size))
+            hi = lo + 1
+        return range(max(0, lo), min(size, hi))
+
+    for x1, y1, x2, y2 in targets:
+        xs, ys = middle(x1, x2, THUMB_W), middle(y1, y2, THUMB_H)
+        cells = [y * THUMB_W + x for y in ys for x in xs if y * THUMB_W + x not in hidden]
+        if not cells or len(cells) < len(xs) * len(ys) / 2:
+            continue
+        # A single bright pixel or an idle animation should not dismiss a whole set of steps.
+        threshold = CELL_CHANGED * (3 if len(cells) < 4 else 1.5)
+        if sum(abs(old[i] - new[i]) >= threshold for i in cells) >= 0.4 * len(cells):
+            return True
+    return False
 
 
 def clean_mark(m, width, height):
@@ -1390,7 +1421,7 @@ class Plugin:
             if coach not in self.voices or self.voices[coach].task.done():
                 await self._drop_worker(coach)
 
-    async def look(self, covered):
+    async def look(self, covered, targets=()):
         """Compare the screen with the last one the coach saw, without asking anyone.
 
         changed: it is a different picture. settled: it has stopped moving since the previous look.
@@ -1409,11 +1440,14 @@ class Plugin:
         if thumb is None:
             return {"changed": self.asked_thumb is None, "settled": True, "skip": False}
         restless = self._restless(thumb)
+        # Keep the local signal separate: losing a target must never trigger another AI request.
+        moved = target_changed(self.asked_thumb, thumb, targets, covered + self.asked_covered, restless)
+        covered = covered + list(targets)
         changed = difference(self.asked_thumb, thumb, covered + self.asked_covered, restless) >= CHANGED
         settled = difference(self.prev_thumb, thumb, covered + self.prev_covered, restless) < SETTLED
         self.prev_thumb, self.prev_covered = thumb, covered
         skip = changed and settled and (is_blank(thumb) or self._was_seen(thumb, covered, restless))
-        return {"changed": changed, "settled": settled, "skip": skip}
+        return {"changed": changed, "settled": settled, "skip": skip, "targetChanged": moved}
 
     def _restless(self, thumb):
         now = time.monotonic()

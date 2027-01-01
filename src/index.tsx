@@ -4,7 +4,7 @@ import { FC, useEffect, useRef, useState } from "react";
 import { FaMapSigns } from "react-icons/fa";
 import { version } from "../package.json";
 import { copyText } from "./clipboard";
-import { Coach, CoachId, getCoaches, getNotes, guide, NAMES, State, useGuide } from "./guide";
+import { Coach, CoachId, getCoaches, getNotes, guide, MARK_SECONDS, NAMES, State, useGuide } from "./guide";
 import { canDrawOverGames, Overlay } from "./Overlay";
 
 const MODELS = [
@@ -20,7 +20,7 @@ const coachStatus = ({ id, name, state, problem }: Coach) =>
     : `${name}：${problem ?? "没有正常响应"}`;
 const DEPTHS = [
   { data: "answer", label: "直接给答案" },
-  { data: "point", label: "只圈出关键" },
+  { data: "point", label: "只标注关键位置" },
   { data: "nudge", label: "轻微提示" },
 ];
 const EFFORTS = [
@@ -153,12 +153,12 @@ const GamePanel: FC<{ state: State }> = ({ state }) => {
           onChange={(o) => guide.save("depth", o.data)} />
       </PanelSectionRow>
       <PanelSectionRow>
-        <ToggleField label="圈注" checked={settings.marks} disabled={!settings.captions} onChange={(on) => guide.save("marks", on)}
-          description={settings.captions ? "在画面上画圈、框和顺序编号。关闭后，弹幕会直接说清楚该做什么" : "弹幕已关闭，圈注需要保持打开"} />
+        <ToggleField label="标注" checked={settings.marks} disabled={!settings.captions} onChange={(on) => guide.save("marks", on)}
+          description={settings.captions ? `目标明显变化、移走或切换场景时自动清除标注，最多显示 ${MARK_SECONDS} 秒` : "弹幕已关闭，标注需要保持打开"} />
       </PanelSectionRow>
       <PanelSectionRow>
         <ToggleField label="弹幕" checked={settings.captions} disabled={!settings.marks} onChange={(on) => guide.save("captions", on)}
-          description={settings.marks ? "关闭后只画圈注。没有东西可圈，或者你打字提问时，仍会用文字回答" : "圈注已关闭，弹幕需要保持打开"} />
+          description={settings.marks ? "关闭后只显示标注。没有可标注的位置，或者你打字提问时，仍会用文字回答" : "标注已关闭，弹幕需要保持打开"} />
       </PanelSectionRow>
       <PanelSectionRow>
         <ToggleField label="固定弹幕" description="弹幕停在画面上方不滑动，直到下一次提问，最多停两分钟"
@@ -167,7 +167,7 @@ const GamePanel: FC<{ state: State }> = ({ state }) => {
       {others.length > 0 && settings.captions && <PanelSectionRow>
         <ToggleField label="多个 AI 一起发弹幕" checked={settings.both} onChange={(on) => guide.save("both", on)}
           description={<>
-            <div>手动提问时，所有可用的 AI 都会回答，各自消耗用量。圈注只由主教练画</div>
+            <div>手动提问时，所有可用的 AI 都会回答，各自消耗用量。只有主教练会在画面上添加标注</div>
             {settings.both && others.map((c) => problems[c.id] && <div key={c.id}>上次没发出来：{problems[c.id]}</div>)}
           </>} />
       </PanelSectionRow>}

@@ -444,6 +444,24 @@ test("automatic guidance pauses at the hourly limit and when the plan runs low",
   assert.equal(requests.length, 5);
 });
 
+test("the microphone starts as dots, carries a pulse outwards and settles back into dots", () => {
+  const wave = {};
+  runInNewContext(compile("wave"), { exports: wave });
+  const next = wave.microphoneWave(), dots = wave.waveHeights();
+  assert.ok(dots.every(height => height === wave.DOT));
+  assert.deepEqual(next(0.04), dots);
+  const pulse = next(1), centre = Math.floor(dots.length / 2);
+  assert.ok(pulse[centre] > 20);
+  assert.equal(pulse[centre + 2], wave.DOT);
+  const echo = next(0);
+  assert.equal(echo[centre], wave.DOT);
+  assert.ok(echo[centre - 2] > wave.DOT && echo[centre + 2] > wave.DOT);
+  next(0);
+  next(0);
+  assert.deepEqual(next(0), dots);
+  for (let i = 0; i < 30; i++) assert.ok(next(1).every(height => height >= wave.DOT && height <= 36));
+});
+
 test("a short press asks about the picture, and its recording is thrown away", async t => {
   const { guide, requests, shots, talked, events } = setup(t);
   events.button(true);
@@ -534,6 +552,122 @@ test("marks are out of sight only while the picture is taken, and stay while the
   t.mock.timers.tick(3000);
   events.button(false);
   assert.deepEqual([guide.state.phase, guide.state.marks.length], ["thinking", 0]);
+});
+
+test("a missed look is retried and motion clears numbered annotations without cutting off the comment", async t => {
+  let looks = 0;
+  const { guide, requests, tap } = setup(t, {
+    look: async () => ++looks === 1 ? { error: "temporary" } : { changed: true, settled: false },
+  });
+  await tap();
+  requests[0].resolve({ hint: "keep reading", marks: [{ step: 1 }, {}] });
+  await nextTurn();
+  await pass(t, 1);
+  assert.equal(guide.state.marks.length, 2);
+  await pass(t, 1);
+  assert.deepEqual([guide.state.marks.length, guide.state.hint, guide.state.phase], [0, "keep reading", "showing"]);
+  await pass(t, 4);
+  assert.equal(looks, 2);
+});
+
+test("a stationary target stays until it moves, even when the rest of the scene never changes", async t => {
+  let moved = false;
+  const { guide, requests, tap } = setup(t, {
+    look: async () => ({ changed: false, targetChanged: moved, settled: true }),
+  });
+  await tap();
+  requests[0].resolve({ hint: "stay", marks: [{ x1: 0.1, y1: 0.1, x2: 0.2, y2: 0.2 }] });
+  await nextTurn();
+  await pass(t, 3);
+  assert.equal(guide.state.marks.length, 1);
+  moved = true;
+  await pass(t, 1);
+  assert.deepEqual([guide.state.marks.length, guide.state.hint], [0, "stay"]);
+});
+
+test("local motion clears streamed steps for good while the full picture stays the same", async t => {
+  const mark = { x1: 0.5, y1: 0.4, x2: 0.6, y2: 0.7, step: 1 };
+  const looks = [];
+  const { guide, requests, events, tap } = setup(t, {
+    look: async (covered, targets) => {
+      looks.push(targets);
+      return { changed: false, targetChanged: true, settled: true };
+    },
+  });
+  await tap();
+  const { run, resolve } = requests[0];
+  events.partial(run, "en", "first", [mark]);
+  await pass(t, 2);
+  assert.deepEqual([...looks[0][0]], [0.5, 0.4, 0.6, 0.7]);
+  assert.equal(guide.state.marks.length, 0);
+  events.partial(run, "en", "next", [mark]);
+  resolve({ hint: "final", marks: [mark] });
+  await nextTurn();
+  assert.deepEqual([guide.state.marks.length, guide.state.hint], [0, "final"]);
+});
+
+test("local changes clear automatic annotations without asking again", async t => {
+  let looks = 0;
+  const { guide, requests } = setup(t, {
+    look: async () => ({ changed: ++looks === 1, settled: true, targetChanged: looks > 1 }),
+  });
+  guide.setAuto(true);
+  await pass(t, 3);
+  requests[0].resolve({ hint: "keep", marks: [{ step: 1 }] });
+  await nextTurn();
+  await pass(t, 2);
+  assert.deepEqual([guide.state.marks.length, guide.state.hint, requests.length], [0, "keep", 1]);
+});
+
+test("annotations expire from their first appearance even with a slow stream and a stuck look", async t => {
+  const { guide, requests, tap, events } = setup(t, {
+    look: () => new Promise(() => {}),
+    get_settings: async () => ({ marks: true, captions: true, pinned: true }),
+  });
+  await tap();
+  const { run, resolve } = requests[0];
+  events.partial(run, "en", "first", [{ step: 1 }]);
+  await pass(t, 9);
+  events.partial(run, "en", "second", [{ step: 1 }, { step: 2 }]);
+  assert.equal(guide.state.marks.length, 2);
+  await pass(t, 1);
+  assert.equal(guide.state.marks.length, 0);
+  events.partial(run, "en", "more", [{}]);
+  assert.equal(guide.state.marks.length, 0);
+  resolve({ hint: "final", marks: [{ step: 1 }] });
+  await nextTurn();
+  guide.onHintRead();
+  assert.deepEqual([guide.state.marks.length, guide.state.hint, guide.state.phase], [0, "final", "showing"]);
+});
+
+test("a new answer gets its own annotation deadline even with comments off", async t => {
+  const { guide, requests, tap } = setup(t, {
+    get_settings: async () => ({ marks: true, captions: false }),
+    look: async () => ({ changed: false, settled: true }),
+  });
+  await tap();
+  requests[0].resolve({ marks: [{}] });
+  await nextTurn();
+  await pass(t, 7);
+  await tap();
+  requests[1].resolve({ marks: [{ step: 2 }] });
+  await nextTurn();
+  await pass(t, 9);
+  assert.equal(guide.state.marks[0].step, 2);
+  await pass(t, 1);
+  assert.deepEqual([guide.state.marks.length, guide.state.phase], [0, "idle"]);
+});
+
+test("automatic guidance clears annotations before a moving picture settles", async t => {
+  let looks = 0;
+  const { guide, requests } = setup(t, { look: async () => ({ changed: true, settled: ++looks === 1 }) });
+  guide.setAuto(true);
+  await pass(t, 3);
+  requests[0].resolve({ hint: "text", marks: [{ step: 1 }] });
+  await nextTurn();
+  assert.equal(guide.state.marks.length, 1);
+  await pass(t, 2);
+  assert.deepEqual([guide.state.marks.length, guide.state.hint, requests.length], [0, "text", 1]);
 });
 
 test("captions slide on whatever the player does, and new ones take a free lane", async t => {

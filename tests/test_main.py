@@ -136,6 +136,48 @@ class Unit(unittest.TestCase):
         self.assertEqual(main.difference(old, bytes(new), [[10 / w, 10 / h, 30 / w, 20 / h]]), 0)
         self.assertEqual(main.difference(old, bytes(new), [[0, 0, 1, 1]]), 0)
 
+    def test_target_change(self):
+        w, h = main.THUMB_W, main.THUMB_H
+        old = bytes(w * h)
+        area = [10 / w, 10 / h, 20 / w, 20 / h]
+        thumb = bytearray(old)
+        # The frame itself, movement outside it and a tiny flash inside are harmless.
+        for y in range(10, 20):
+            for x in range(10, 23):
+                if x <= 10 or x >= 19 or y in (10, 19):
+                    thumb[y * w + x] = 200
+        thumb[15 * w + 15] = 255
+        self.assertFalse(main.target_changed(old, thumb, [area], [], []))
+        centre = [y * w + x for y in range(12, 18) for x in range(12, 18)]
+        for i in centre:
+            thumb[i] = 100
+        self.assertLess(main.difference(old, thumb), main.CHANGED)
+        self.assertTrue(main.target_changed(old, thumb, [area], [], []))
+        self.assertFalse(main.target_changed(old, thumb, [area], [area], []))
+        self.assertFalse(main.target_changed(old, thumb, [area], [], centre))
+        self.assertTrue(main.target_changed(old, thumb, [[15 / w, 15 / h, 15.2 / w, 15.2 / h]], [], []))
+
+    def test_target_movement_is_not_a_new_scene(self):
+        w, h = main.THUMB_W, main.THUMB_H
+        targets = [[10 / w, 10 / h, 16 / w, 16 / h]]
+        old = bytes(180 if 10 <= x < 16 and 10 <= y < 16 else 20 for y in range(h) for x in range(w))
+        shifted = old[-10:] + old[:-10]
+
+        async def go():
+            p = main.Plugin()
+            await p._main()
+            p.asked_thumb = p.prev_thumb = old
+            try:
+                with patch.object(main, "glance", AsyncMock(return_value=shifted)):
+                    result = await p.look([], targets)
+                    self.assertTrue(result["targetChanged"])
+                    self.assertFalse(result["changed"])
+                    p.asked_covered = targets
+                    self.assertFalse((await p.look([], targets))["targetChanged"])
+            finally:
+                await p._unload()
+        asyncio.run(go())
+
     def test_colors(self):
         """Words stand out from any plain picture; ours are kept where they already do."""
         def plain(*rgb): return bytes(rgb) * (main.THUMB_W * main.THUMB_H)
