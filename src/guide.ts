@@ -56,7 +56,7 @@ export interface Passing { run: number; lane: number; text: string; lang: string
 /** What is left of a limit of someone's plan: percent, and when it starts anew, in seconds since 1970. */
 export type Left = [percent: number, resets: number | null];
 type Screen = "same" | "moving" | "replaced";
-interface Look { changed?: boolean; settled?: boolean; skip?: boolean; error?: string }
+interface Look { changed?: boolean; targetChanged?: boolean; settled?: boolean; skip?: boolean; error?: string }
 /** x1, y1, x2, y2 as fractions of the screen */
 export type Area = [number, number, number, number];
 export interface State {
@@ -72,6 +72,7 @@ export interface State {
   hintRead: boolean; // the hint has slid across the screen, or stood there long enough
   words: boolean; // the hint may be shown; with captions switched off, only when nothing else would be
   run: number;
+  activeCoach?: CoachId; // the one answering, even if the player has since switched
   marks: Mark[];
   others: CoachId[]; // the AIs that were asked besides the coach; each has a lane in this order
   voices: Second[];
@@ -92,7 +93,7 @@ export interface State {
 const getSettings = callable<[], Settings>("get_settings");
 const setSetting = callable<[key: string, value: unknown, game: string], Settings>("set_setting");
 const analyze = callable<[game: string, question: string, auto: boolean, run: number, steamLang: string, noteTitle: string, covered: Area[], shot: number | null], Answer>("analyze");
-const look = callable<[covered: Area[]], Look>("look");
+const look = callable<[covered: Area[], targets: Area[]], Look>("look");
 const cancel = callable<[run: number], void>("cancel");
 export const getCoaches = callable<[], Coach[]>("get_coaches");
 export const getNotes = callable<[game: string], string>("get_notes");
@@ -126,14 +127,17 @@ const steamLanguage = async (): Promise<string> => {
   }
 };
 const TASKS_MAX = 3; // the one being answered and those that wait; the last should not take much longer than 20 seconds
-const KEEP_SECONDS = 120; // marks stay while the player acts on them; a tap closes them sooner
+const KEEP_SECONDS = 120; // upper bound for pinned comments
+export const MARK_SECONDS = 10; // from the first visible annotation, including streamed replies
 const TITLE_MS = 1500; // the answer matters more than the title of a note
 const HOLD_MS = 350; // a press that lasts longer is for speaking
 const SPEAK_MS = 800; // but nobody says anything in less than this
 const LOOK_MS = 2000; // pause between two looks at the screen
+const MARK_LOOK_MS = 900; // only while a target is visible
 const MOVING_MS = 8000; // when the picture never settles, ask anyway after this long
-const CALM_LOOKS = 5; // after this many looks at the same picture, look less often
-const CALM_MS = 5000;
+// Slow down only when nothing new needs guidance and no marks need tracking.
+const idleLookDelay = (stillMs: number) =>
+  stillMs >= 120_000 ? 15_000 : stillMs >= 30_000 ? 10_000 : stillMs >= 10_000 ? 5000 : LOOK_MS;
 const HOUR_MS = 3600_000;
 const PLAN_STOP = 10; // percent left of the plan at which the rest is kept for the player's own questions
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -144,6 +148,8 @@ export class Guide {
     colors: { crab: "#d97757", logo: "#ffffff", error: "#ff6b6b", lanes: [LANE, LANE] } };
   private listeners = new Set<() => void>();
   private hideTimer?: ReturnType<typeof setTimeout>;
+  private markTimer?: ReturnType<typeof setTimeout>;
+  private marksExpired = false;
   private autoTimer?: ReturnType<typeof setTimeout>;
   private gameTimer?: ReturnType<typeof setInterval>;
   private asking: "auto" | "manual" | false = false;
@@ -160,8 +166,7 @@ export class Guide {
   private autoAnswer = false; // the answer on screen came from auto mode
   private changedSince = 0;
   private failedLooks = 0;
-  private calmLooks = 0; // in a row with nothing new
-  private nextLook = 0;
+  private calmSince?: number;
   private autoAsked: number[] = []; // when, in the last hour; all games together
   private screen: Screen = "same"; // compared with the screenshot being analysed
   /** Where our own drawing is, so that it does not count as a change. Set by the overlay. */
@@ -219,23 +224,31 @@ export class Guide {
     return run === this.run && !this.syncGame();
   }
 
-  private onCaptured = (auto: boolean, colors: Colors, others: CoachId[], run: number) => {
+  private onCaptured = (auto: boolean, colors: Colors, others: CoachId[], run: number, activeCoach?: CoachId) => {
     if (!this.current(run) || !this.asking) return;
     this.waiting = new Set(others);
-    this.set({ colors, others });
+    this.set({ colors, others, activeCoach });
     if (this.state.phase === "capturing") this.set({ phase: auto ? "idle" : "thinking" });
   };
 
   private onPartial = (run: number, lang: string, hint: string, marks: Mark[]) => {
     if (!this.current(run) || !this.asking || this.screen === "replaced") return;
-    this.set({ phase: "thinking", lang, hint, marks: this.screen === "moving" ? [] : marks });
+    this.set({ phase: "thinking", lang, hint, marks: this.visibleMarks(marks) });
   };
 
   private onSecond = (run: number, coach: CoachId, lang: string, hint: string, done: boolean, problem: string) => {
-    if (!this.current(run) || this.screen === "replaced" || this.state.settings?.captions === false) return;
+    if (!this.current(run) || this.screen === "replaced") return;
     if (done) {
       this.waiting.delete(coach);
       this.set({ problems: { ...this.state.problems, [coach]: problem } });
+    }
+    // Hiding the caption must not swallow the event that releases the next question.
+    if (this.state.settings?.captions === false) {
+      if (done) {
+        this.rest();
+        this.next().catch(console.error);
+      }
+      return;
     }
     const rest = (voices: Second[]) => voices.filter((v) => v.coach !== coach);
     const { voices, lastVoices } = this.state;
@@ -302,7 +315,7 @@ export class Guide {
     const sign = (coach: CoachId) => others.length ? coach : undefined;
     return [
       ...passing,
-      ...(phase !== "error" && words && hint && !hintRead ? [{ run, lane, text: hint, lang, sign: sign(settings?.coach ?? "claude") }] : []),
+      ...(phase !== "error" && words && hint && !hintRead ? [{ run, lane, text: hint, lang, sign: sign(this.state.activeCoach ?? settings?.coach ?? "claude") }] : []),
       ...voices.filter((v) => v.hint && !v.read && others.includes(v.coach))
         .map((v) => ({ run, lane: lane + 1 + others.indexOf(v.coach), text: v.hint, lang: v.lang, sign: v.coach })),
     ];
@@ -343,7 +356,7 @@ export class Guide {
 
   private letGo() {
     const { hold } = this;
-    if (!hold) return;
+    if (!hold || this.syncGame()) return;
     this.hold = undefined;
     clearTimeout(hold.timer);
     this.set({ recording: false });
@@ -376,7 +389,8 @@ export class Guide {
 
   /** No more questions at a time than TASKS_MAX. */
   private full() {
-    const now = this.queue.length + (this.asking === "manual" || this.waiting.size ? 1 : 0);
+    // A menu question can arrive between button down and button up.
+    const now = this.queue.length + Number(!!this.hold) + (this.asking === "manual" || this.waiting.size ? 1 : 0);
     if (now < TASKS_MAX) return false;
     this.tell(`最多同时处理 ${TASKS_MAX} 个问题，请稍等`);
     return true;
@@ -396,7 +410,7 @@ export class Guide {
     this.set({ snapping: true });
     try {
       if (marked) await sleep(200);
-      if (this.state.game !== game) return {};
+      if (this.syncGame() || this.state.game !== game) return {};
       return await takeShot(this.inkAreas());
     } catch (e) {
       console.error("[Skydeck]", e);
@@ -430,7 +444,7 @@ export class Guide {
     this.apply(await setSetting(key, value, this.state.game.name));
     const settings = this.state.settings!;
     // What was just switched off also leaves the screen.
-    if (before?.marks && !settings.marks) this.set({ marks: [] });
+    if (before?.marks && !settings.marks) this.expireMarks();
     if (!before?.pinned && settings.pinned) this.set({ passing: [] });
     if (before?.captions && !settings.captions) this.set({ words: false, hintRead: true, voices: [], passing: [] });
     this.rest();
@@ -444,7 +458,8 @@ export class Guide {
     this.asking = false;
     this.waiting.clear();
     clearTimeout(this.hideTimer);
-    this.set({ phase: "idle", hint: "", marks: [], others: [], voices: [], lane: 0, passing: this.sliding() });
+    this.resetMarks();
+    this.set({ phase: "idle", activeCoach: undefined, hint: "", marks: [], others: [], voices: [], lane: 0, passing: this.sliding() });
   };
 
   /** Everything off the screen at once: it is about another game, or the plugin stops. */
@@ -473,13 +488,20 @@ export class Guide {
   };
 
   ask = async (question: Task["question"] = "", auto = false, shot?: Task["shot"]): Promise<void> => {
-    if (this.syncGame() && auto) return;
+    if (this.syncGame() && (auto || shot)) return;
     if (this.asking) return;
     if (!auto) shot ??= this.snap();
     if (this.waiting.size) cancel(this.run).catch(console.error);
     this.asking = auto ? "auto" : "manual";
     this.lastAsked = Date.now();
+    this.calmSince = undefined;
+    this.changedSince = 0;
+    if (!auto && this.state.auto) { // don't carry a long idle delay past a button press
+      clearTimeout(this.autoTimer);
+      this.autoTimer = setTimeout(this.autoTick, LOOK_MS);
+    }
     clearTimeout(this.hideTimer);
+    this.resetMarks();
     const run = ++this.run;
     this.question = typeof question === "string" ? question : "";
     this.unnoted = [];
@@ -492,7 +514,7 @@ export class Guide {
     // An automatic question takes its screenshot now. The rest of our drawing must be gone by then.
     const wasVisible = this.state.phase !== "idle";
     const words = this.state.settings?.captions !== false || !!question || (this.state.settings?.depth ?? "answer") !== "answer";
-    this.set({ phase: auto ? "capturing" : "thinking", run, hintRead: false, words, hint: "", marks: [], others: [], voices: [], lane, passing, lastVoices: [] });
+    this.set({ phase: auto ? "capturing" : "thinking", run, activeCoach: undefined, hintRead: false, words, hint: "", marks: [], others: [], voices: [], lane, passing, lastVoices: [] });
     if (auto && wasVisible) await sleep(200);
     let answer: Answer;
     try {
@@ -532,7 +554,7 @@ export class Guide {
       return this.next();
     }
     // While everything moves, the words still help but the marks would point at the wrong place.
-    const marks = this.screen === "moving" ? [] : answer.marks ?? [];
+    const marks = this.visibleMarks(answer.marks ?? []);
     this.autoAnswer = auto;
     if (answer.heard) this.question = answer.heard;
     this.set({ lastHint: answer.hint ?? "" });
@@ -542,8 +564,8 @@ export class Guide {
       else this.set({ words: true }); // the player pressed the button and would see nothing at all
     }
     this.show("showing", answer.hint ?? "", marks, answer.seconds, KEEP_SECONDS, answer.lang);
-    if (!auto && marks.length && !marks.some((m) => m.step)) this.dropOldMarks(run).catch(console.error);
-    if (this.state.hintRead) this.onHintRead(); // it was a short one
+    if (!auto && marks.length) this.dropOldMarks(run).catch(console.error);
+    if (this.state.hintRead || !answer.hint) this.onHintRead();
     this.next().catch(console.error);
   };
 
@@ -551,11 +573,12 @@ export class Guide {
   private async watchScreen(run: number, mayCancel: boolean) {
     const current = () => this.asking && this.current(run);
     while (current()) {
-      await sleep(LOOK_MS);
+      await sleep(this.state.marks.length ? MARK_LOOK_MS : LOOK_MS);
       if (!current() || this.state.phase === "capturing") continue;
       const now = await this.look();
       if (!current() || now.error) continue;
       this.screen = now.changed ? "moving" : "same";
+      if ((now.changed || now.targetChanged) && this.state.marks.length) this.expireMarks();
       if (now.changed && now.settled && mayCancel) {
         this.screen = "replaced";
         this.set({ hint: "", marks: [], voices: [], passing: this.sliding() });
@@ -565,25 +588,53 @@ export class Guide {
     }
   }
 
-  /** Marks point at things on one picture. Numbered ones stay: each step the player takes changes it. */
+  private resetMarks() {
+    clearTimeout(this.markTimer);
+    this.markTimer = undefined;
+    this.marksExpired = false;
+  }
+
+  /** Streaming updates and the final answer share one deadline for this picture. */
+  private visibleMarks(marks: Mark[]) {
+    if (this.marksExpired || this.state.settings?.marks === false || this.screen === "moving") return [];
+    if (marks.length && this.markTimer === undefined) {
+      const run = this.run;
+      this.markTimer = setTimeout(() => {
+        if (this.current(run)) this.expireMarks();
+      }, MARK_SECONDS * 1000);
+    }
+    return marks;
+  }
+
+  private expireMarks() {
+    clearTimeout(this.markTimer);
+    this.markTimer = undefined;
+    this.marksExpired = true;
+    this.set({ marks: [] });
+    this.rest();
+  }
+
+  /** A changed screen makes even numbered annotations unreliable. */
   private async dropOldMarks(run: number) {
     const current = () => this.current(run) && this.state.phase === "showing" && this.state.marks.length > 0;
     while (current()) {
-      await sleep(LOOK_MS);
+      await sleep(MARK_LOOK_MS);
       if (!current()) return;
+      if (this.state.snapping || this.state.looking) continue;
       const now = await this.look();
-      if (!current() || now.error) return;
-      if (now.changed && now.settled) {
-        if (this.state.hintRead && !this.talking() && !this.pinned()) this.dismiss();
-        else this.set({ marks: [] });
-      }
+      if (!current()) return;
+      if (now.changed || now.targetChanged) this.expireMarks();
     }
   }
 
   private async look(): Promise<Look> {
     this.set({ looking: true });
     try {
-      return await look(this.inkAreas());
+      const targets = this.state.marks.map(({ x1, y1, x2, y2 }): Area => [x1, y1, x2, y2]);
+      return await look(this.inkAreas(), targets);
+    } catch (e) {
+      console.error("[Skydeck]", e);
+      return { error: "插件后端没有响应" };
     } finally {
       this.set({ looking: false });
     }
@@ -613,11 +664,12 @@ export class Guide {
     this.clear();
     Navigation.CloseSideMenus();
     const { marks = true, captions = true, pinned = false } = this.state.settings ?? {};
+    this.screen = "same";
     this.set({ run: ++this.run, hintRead: !captions, words: captions, others: [], voices: [] });
-    this.show("showing", `这是测试图层：弹幕${pinned ? "会停在这里" : "滑过一次就消失"}${marks ? "，圈注会留在画面上" : ""}`, !marks ? [] : [
+    this.show("showing", `这是测试图层：弹幕${pinned ? "会停在这里" : "滑过一次就消失"}${marks ? `，标注会在 ${MARK_SECONDS} 秒后消失` : ""}`, !marks ? [] : this.visibleMarks([
       { type: "circle", label: "圆圈", x1: 0.12, y1: 0.35, x2: 0.27, y2: 0.6 },
       { type: "box", label: "方框", x1: 0.42, y1: 0.38, x2: 0.6, y2: 0.58 },
-    ]);
+    ]));
   };
 
   // Auto mode is never saved: it uses up the plan, so it starts off every time.
@@ -625,7 +677,8 @@ export class Guide {
     if (auto && (this.syncGame() || !this.state.game.name)) return;
     clearTimeout(this.autoTimer);
     this.set({ auto, paused: undefined });
-    this.changedSince = this.failedLooks = this.calmLooks = this.nextLook = 0;
+    this.changedSince = this.failedLooks = 0;
+    this.calmSince = undefined;
     if (auto) {
       warmUp(this.state.game.name).catch(console.error);
       this.autoTimer = setTimeout(this.autoTick, 3000);
@@ -647,7 +700,12 @@ export class Guide {
     } catch (e) {
       console.error("[Skydeck]", e);
     }
-    if (this.state.auto && timer === this.autoTimer) this.autoTimer = setTimeout(this.autoTick, LOOK_MS);
+    if (this.state.auto && timer === this.autoTimer) {
+      const delay = this.state.marks.length && this.autoAnswer ? MARK_LOOK_MS
+        : this.calmSince !== undefined && this.state.phase === "idle" && !this.state.paused
+        ? idleLookDelay(Date.now() - this.calmSince) : LOOK_MS;
+      this.autoTimer = setTimeout(this.autoTick, delay);
+    }
   };
 
   /** A screenshot costs some work, so take none while its result would change nothing. */
@@ -656,7 +714,7 @@ export class Guide {
     const paused = this.checkPause(now);
     if (this.state.phase !== "idle") return true; // old marks must go as soon as the picture changes
     const due = this.lastAsked + (this.state.settings?.interval ?? 30) * 1000;
-    return !paused && now >= due - MOVING_MS && now >= this.nextLook;
+    return !paused && now >= due - MOVING_MS;
   }
 
   private checkPause(now: number) {
@@ -676,24 +734,24 @@ export class Guide {
     const now = await this.look();
     if (!this.state.auto || this.asking || this.hold || !this.current(run)) return;
     if (now.error) {
+      this.calmSince = undefined;
       if (++this.failedLooks < 3) return;
       this.setAuto(false);
       return this.show("error", now.error, [], undefined, 6);
     }
     this.failedLooks = 0;
-    this.calmLooks = now.changed && !now.skip ? 0 : this.calmLooks + 1;
-    this.nextLook = this.calmLooks < CALM_LOOKS ? 0 : Date.now() + CALM_MS;
+    if (now.settled === false || (now.changed && !now.skip)) this.calmSince = undefined;
+    else this.calmSince ??= Date.now();
     if (!now.changed) {
       this.changedSince = 0;
+      if (now.targetChanged && this.state.marks.length) this.expireMarks();
       return;
     }
     this.changedSince ||= Date.now();
+    if (this.state.marks.length) this.expireMarks();
     // Wait for animations to end, but some games never stand still.
     if (!now.settled && Date.now() - this.changedSince < MOVING_MS) return;
-    if (now.settled && this.state.phase === "showing") {
-      if (this.state.hintRead) this.dismiss();
-      else this.set({ marks: [] }); // let the sentence finish
-    }
+    if (now.settled && this.state.phase === "showing" && this.state.hintRead) this.dismiss();
     if (this.state.phase === "showing" && !this.state.hintRead) return; // the sentence is still passing by
     if (Date.now() - this.lastAsked < (this.state.settings?.interval ?? 30) * 1000) return;
     this.changedSince = 0;

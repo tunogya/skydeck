@@ -13,7 +13,7 @@ It is not built for one particular game: ask about turn-based fights, puzzles, f
 
 ![Concept picture: a fight in Slay the Spire 2. A sound wave at the top shows that it is recording. Claude numbers two cards in playing order, and Claude and Codex each send a comment](docs/concept.jpg)
 
-> **This is a concept picture, not a real capture.** The sound wave, marks, icons and comments look as they do in the plugin; the words and the advice are made-up samples. The wave at the top means it is listening to you. “Several AIs commenting together” is switched on here, but is off by default. Claude says: play the power first, then defend, to block the 4 damage. Codex: agreed, that uses exactly 3 energy.
+> **This is a concept picture, not a real capture.** The sound wave, annotations, icons and comments look as they do in the plugin; the words and the advice are made-up samples. The wave at the top means it is listening to you. “Several AIs commenting together” is switched on here, but is off by default. Claude says: play the power first, then defend, to block the 4 damage. Codex: agreed, that uses exactly 3 energy.
 
 > **Before you use it**: every question sends a screenshot of your game to the AI company you chose (Anthropic or OpenAI), recordings of your voice go to OpenAI, and both use up the allowance of your own account. See [Privacy and usage](#privacy-and-usage).
 
@@ -46,7 +46,7 @@ That address always points to the newest version. You can also download `skydeck
 
 1. Open Skydeck in the quick access menu and check that “可以使用” (ready) stands below the coach (主教练).
 2. In a game, press R5 briefly. When the icon at the top moves, the coach is thinking.
-3. After a few seconds the advice slides by like a livestream comment, and the marks stay on the picture.
+3. After a few seconds the advice slides by like a livestream comment, and annotations point out what matters.
 4. Hold R5, ask “why?”, let go and wait for the answer.
 
 **Updating**: the bottom of the Skydeck menu shows the current version. Press “复制更新地址” (copy update address), then paste it into the install from URL option on Decky's Developer page.
@@ -57,12 +57,13 @@ That address always points to the newest version. You can also download `skydeck
 | --- | --- |
 | Hold R5 and talk | Records your question and sends it when you let go, 20 seconds at most. Less than 0.8 seconds counts as a slip |
 | Press R5 briefly | Asks “what should I do now?” |
-| Press or talk again | Each is a new question, answered in turn; nothing before it is cancelled. Up to 3 are in hand at a time, and +1 or +2 by the icon is how many still wait |
+| Press or talk again | Each is a new question, answered in turn; nothing before it is cancelled. Up to 3 are in hand at a time, and +1 or +2 by the icon is how many still wait. The one you are recording counts too |
 
 - Either way, the AI sees the picture from **the moment you pressed**, so you can press first and take your time to speak.
 - When you talk, the answer is about your question, and the picture is only there to help. You can also ask things that are not on the screen.
 - The AI remembers its last hint, so just ask on: “why?”, “is there another way?”, “a bit more”.
-- While you talk, the icon turns into a sound wave that moves with your voice.
+- While you hold the button, a row of dots takes the place of the icon. They stretch into a sound wave as you speak and shrink back when you pause.
+- A waiting question keeps the coach, model and hint depth from when you pressed; changing the settings only affects new questions.
 - Without Codex, or with the button switched off, the quick access menu has a box to type in.
 
 The game receives R5 too. If that clashes, choose L4, L5 or R4 in the settings.
@@ -70,18 +71,18 @@ The game receives R5 too. If that clashes, choose L4, L5 or R4 in the settings.
 ## How answers look
 
 - **Comments** slide by once and leave the screen by themselves; no press interrupts them. If they are too quick for you, pin them.
-- **Marks** (circles, boxes and step numbers) stay until the next question, for two minutes at most. Marks without a number go away when the picture changes. If the picture has already changed when the answer is ready, you only get words.
+- **Annotations** (circles, boxes and step numbers) point out what matters. They stay for 10 seconds at most, and go away together sooner if something they point at moves or changes, or the scene does. If the picture has already changed when the answer is ready, you only get words.
 - **The icon** sits translucent at the edge of the screen. Claude is a crab, which walks while thinking; Codex has its own logo, which brightens and fades. If something goes wrong, the reason is written by it. When 25% or less of the coach's allowance is left, it says how much.
 - **Steam notes**: to look back at comments that have gone by, open the game's Steam notes. Everything from one run or chapter is in one note, with a title by the coach that you can change. The newest scene is on top, and up to 20 scenes are kept in each note. Your own notes are left alone.
 
-Words and marks pick colours that stand out from the picture behind them.
+Words and annotations pick colours that stand out from the picture behind them.
 
 ## What else it does
 
 - **No spoilers**: set the hint depth to a light nudge or to pointing only, and work it out yourself first. To hear more, hold the button and say “just tell me the answer”.
 - **The language of the game**: comments, labels and notes are in the language on the game's screen. A picture without text keeps the language used so far in this game, or else that of Steam. A question of yours is answered in the language you ask in. You can also fix one language in the settings. The menu and error messages are in Simplified Chinese only for now.
-- **Several AIs commenting together**: asks Claude and Codex at once. Each has a line of its own, and only the coach draws marks. With Codex as the coach, it alone answers what you say aloud, because Claude can't hear recordings.
-- **Automatic guidance**: looks again when the picture has changed and settled, which suits turn-based games. You switch it on in the quick access menu each time; it goes off when you quit or switch games.
+- **Several AIs commenting together**: asks Claude and Codex at once. Each has a line of its own, and only the coach adds annotations. With Codex as the coach, it alone answers what you say aloud, because Claude can't hear recordings.
+- **Automatic guidance**: looks again when the picture has changed and settled, which suits turn-based games. You switch it on in the quick access menu each time; it goes off when you quit or switch games. The longer the picture stands still, the less often the Deck checks it: from every 2 seconds down to every 15.
 - **Game memory**: the coach writes down things like your deck, gear and quest for later answers. Clear it when you start a new run or it got something wrong.
 - **Own settings for each game**: another coach, hint depth or display for different games.
 
@@ -97,9 +98,9 @@ All of them are in Skydeck's quick access menu. The menu is in Chinese, so each 
 | Coach (主教练) | Claude | Or Codex; only those that are ready are listed |
 | Model (模型) | Opus 5.6 for Claude | Codex starts with its own default model |
 | Thinking effort (思考强度) | Fast (快速) | For sums or planning choose careful (仔细) or deep (深入): more accurate, but slower and uses more |
-| Hint depth (提示深度) | Full answer (直接给答案) | A light nudge (轻微提示) says what to think about and draws no marks; pointing only (只圈出关键) marks where to look. Neither says what to do |
-| Marks (圈注) | On | Without marks, the comment says everything in words |
-| Comments (弹幕) | On | Without comments you only get marks, except when there is nothing to mark or the answer needs words. Marks or comments: one always stays on |
+| Hint depth (提示深度) | Full answer (直接给答案) | A light nudge (轻微提示) says what to think about and adds no annotations; pointing only (只标注关键位置) shows where to look. Neither says what to do |
+| Annotations (标注) | On | Point out what matters, for 10 seconds at most. Without them, the comment says everything in words |
+| Comments (弹幕) | On | Without comments you only get annotations, except when there is nothing to annotate, or you asked by talking or typing. Annotations or comments: one always stays on |
 | Pinned comments (固定弹幕) | Off | Comments stand still near the top until you ask again, or two minutes have passed. In automatic guidance they also close when the picture changes |
 | Several AIs commenting together (多个 AI 一起发弹幕) | Off | Uses the allowance of each. Shown only when both AIs are ready and comments are on |
 
@@ -154,8 +155,8 @@ The AIs can only look, listen and answer. They cannot run commands or read or wr
 - An answer takes several seconds, too slow for fast action. With Claude as the coach, spoken questions take a few seconds more, because Codex writes them down first.
 - Talking needs a Codex model that can hear. At the moment that is GPT-6.3 Astra, the default of Codex 0.180.0.
 - The Deck's own microphone is preferred. Game sound from the speakers makes you harder to understand; speak closer to it where it is loud.
-- The single button and the queue of v0.12.0 have not been tested on a real Steam Deck yet. If something goes wrong, please [open an issue](https://github.com/tunogya/skydeck/issues).
-- Both AIs together take about 0.35 GB of memory. They close after five minutes without a question and start again with the next one. The effect on frame rate and battery has not been measured; an icon that is always shown may cost a little battery, and you can turn that off.
+- The single button and the queue of v0.12 have not been fully tested on a real Steam Deck yet. If something goes wrong, please [open an issue](https://github.com/tunogya/skydeck/issues).
+- Both AIs together take about 0.35 GB of memory. Without questions the second AI closes after 90 seconds and the coach after five minutes; starting again for the next question may take a second or two. The effect on frame rate and battery has not been measured; an icon that is always shown may cost a little battery, and you can turn that off.
 - Please don't use it in competitive online games.
 
 ## Roadmap
@@ -165,7 +166,6 @@ For what is done, see [Releases](https://github.com/tunogya/skydeck/releases). T
 **Next**
 
 - [ ] Check the single button, the queue, switching games and several AIs answering at once in Gaming Mode on a Steam Deck.
-- [ ] Use less memory for screenshots and fonts.
 - [ ] Compare one and several AIs on the Deck: time to the first words, frame rate, power, memory and requests per hour.
 
 **Ideas for later**
@@ -186,6 +186,7 @@ npm test          # unit tests; LIVE=1 really calls Claude, LIVE=codex calls Cod
 - `main.py`: screenshots, buttons, finding and calling Claude and Codex
 - `src/guide.ts`: the asking flow and state
 - `src/Overlay.tsx`: what is drawn on the game
+- `src/wave.ts`: the sound wave while recording
 - `src/font.ts`: the font of the hints
 - `src/index.tsx`: the quick access menu
 - `src/steamNotes.ts`: writing replies to the Steam notes

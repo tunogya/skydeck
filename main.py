@@ -11,6 +11,7 @@ import os
 import re
 import select
 import shutil
+import tempfile
 import threading
 import time
 import wave
@@ -20,6 +21,7 @@ import decky
 SHOT_MAX_W, SHOT_MAX_H = 1280, 800
 ASK_TIMEOUT = 60
 IDLE_STOP = 300  # seconds without a question, after which the AI programs close: together they hold some 0.35 GB
+SECOND_IDLE_STOP = 90  # a second coach can be idle even while the main one is busy
 CANCEL_GRACE = 2  # give the CLI time to acknowledge an interrupt before discarding the worker
 THUMB_W, THUMB_H = 64, 40
 CELL_CHANGED = 24  # brightness steps (of 255) before a thumbnail cell counts as different
@@ -173,10 +175,10 @@ def find_program(name):
     return shutil.which(name, path=clean_env()["PATH"])
 
 
-async def run(*cmd, timeout=10, **env):
+async def run(*cmd, timeout=10, pass_fds=(), **env):
     proc = await asyncio.create_subprocess_exec(
         *cmd, env={**clean_env(), **env}, stdin=asyncio.subprocess.DEVNULL,
-        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, pass_fds=pass_fds)
     try:
         out, err = await asyncio.wait_for(proc.communicate(), timeout)
     except BaseException:
@@ -240,13 +242,18 @@ async def screenshot(wait):
                 os.remove(path)
 
 
-def ffmpeg(path, *args):
-    return run("/usr/bin/ffmpeg", "-v", "error", "-i", path, *args, "-")
+FFMPEG = "/usr/bin/ffmpeg"
+THUMB_OUTPUT = ("-map", "0:v:0", "-vf", f"scale={THUMB_W}:{THUMB_H}:flags=area,format=rgb24",
+                "-threads", "1", "-f", "rawvideo")
+
+
+def ffmpeg(path, *args, pass_fds=()):
+    return run(FFMPEG, "-v", "error", "-filter_threads", "1", "-i", path, *args, "-", pass_fds=pass_fds)
 
 
 def thumbnail(path):
     """THUMB_W x THUMB_H cells, three bytes each: red, green, blue."""
-    return ffmpeg(path, "-vf", f"scale={THUMB_W}:{THUMB_H}:flags=area,format=rgb24", "-f", "rawvideo")
+    return ffmpeg(path, *THUMB_OUTPUT)
 
 
 def grey(thumb):
@@ -285,30 +292,41 @@ def lab(r, g, b):
     return 116 * y - 16, 500 * (x - y), 200 * (y - z)
 
 
-def color_marks(marks, thumb):
+def color_marks(marks, thumb, cache=None):
     """Give each mark a line colour unlike the picture along its edge. Each is judged alone, so that it
     keeps its colour while further marks arrive."""
     for m in marks:
         left, right = (min(int(m[k] * THUMB_W), THUMB_W - 1) for k in ("x1", "x2"))
         top, bottom = (min(int(m[k] * THUMB_H), THUMB_H - 1) for k in ("y1", "y2"))
+        bounds = left, right, top, bottom
+        if cache is not None and bounds in cache:
+            m["color"] = cache[bounds]
+            continue
         edge = {(x, y) for x in range(left, right + 1) for y in (top, bottom)}
         edge |= {(x, y) for y in range(top, bottom + 1) for x in (left, right)}
-        cells = [lab(*thumb[3 * (y * THUMB_W + x):][:3]) for x, y in edge]
+        offsets = (3 * (y * THUMB_W + x) for x, y in edge)
+        cells = [lab(*thumb[i:i + 3]) for i in offsets]
 
         def distance(color):
             own = lab(*bytes.fromhex(color[1:]))
             return sorted(math.dist(own, c) for c in cells)[len(cells) // 5]
         m["color"] = next((c for c in MARK_COLORS if distance(c) >= DISTINCT), None) or max(MARK_COLORS, key=distance)
+        if cache is not None:
+            cache[bounds] = m["color"]
     return marks
 
 
-def readable_color(thumb, area, colors):
-    """The first colour that stands out from nearly all of this part of the picture, else the best one."""
+def brightness(thumb, area):
+    """Sample the background once for all the palettes in this area."""
     x1, y1, x2, y2 = area
-    cells = [luminance(*thumb[3 * (y * THUMB_W + x):][:3])
-             for y in range(int(y1 * THUMB_H), max(int(y2 * THUMB_H), int(y1 * THUMB_H) + 1))
-             for x in range(int(x1 * THUMB_W), int(x2 * THUMB_W))]
+    offsets = (3 * (y * THUMB_W + x)
+               for y in range(int(y1 * THUMB_H), max(int(y2 * THUMB_H), int(y1 * THUMB_H) + 1))
+               for x in range(int(x1 * THUMB_W), int(x2 * THUMB_W)))
+    return [luminance(*thumb[i:i + 3]) for i in offsets]
 
+
+def readable_color(cells, colors):
+    """The first colour that stands out from nearly all of this part of the picture, else the best one."""
     def contrast(color):
         own = luminance(*bytes.fromhex(color[1:]))
         all_cells = sorted((max(own, c) + 0.05) / (min(own, c) + 0.05) for c in cells)
@@ -317,14 +335,15 @@ def readable_color(thumb, area, colors):
 
 
 def pick_colors(thumb, place):
-    area = CRAB_AREAS.get(place, CRAB_AREAS["top-center"])
+    icon = brightness(thumb, CRAB_AREAS.get(place, CRAB_AREAS["top-center"]))
 
     def lane(place):
-        text = readable_color(thumb, place, HINT_COLORS)
+        cells = brightness(thumb, place)
+        text = readable_color(cells, HINT_COLORS)
         return {"text": text, "edge": next(c for c in HINT_COLORS if c != text),
-                "crab": readable_color(thumb, place, CRAB_COLORS), "logo": readable_color(thumb, place, LOGO_COLORS)}
-    return {"crab": readable_color(thumb, area, CRAB_COLORS), "logo": readable_color(thumb, area, LOGO_COLORS),
-            "error": readable_color(thumb, area, ERROR_COLORS), "lanes": [lane(place) for place in LANES]}
+                "crab": readable_color(cells, CRAB_COLORS), "logo": readable_color(cells, LOGO_COLORS)}
+    return {"crab": readable_color(icon, CRAB_COLORS), "logo": readable_color(icon, LOGO_COLORS),
+            "error": readable_color(icon, ERROR_COLORS), "lanes": [lane(place) for place in LANES]}
 
 
 async def capture():
@@ -333,8 +352,16 @@ async def capture():
         if not path:
             raise GuideError("截图失败，请确认正处于游戏模式")
         fit = f"scale='min({SHOT_MAX_W},iw)':'min({SHOT_MAX_H},ih)':force_original_aspect_ratio=decrease"
-        jpeg, thumb = await asyncio.gather(
-            ffmpeg(path, "-vf", fit, "-q:v", "3", "-f", "mjpeg"), thumbnail(path))
+        # Both outputs map the same decoded frame. A separate descriptor keeps the
+        # tiny RGB image out of the JPEG stream and is closed even on cancellation.
+        with tempfile.TemporaryFile(dir=os.path.dirname(path)) as rgb:
+            fd = rgb.fileno()
+            jpeg = await ffmpeg(path, *THUMB_OUTPUT, f"pipe:{fd}", "-map", "0:v:0",
+                                "-vf", fit, "-q:v", "3", "-f", "mjpeg", pass_fds=(fd,))
+            rgb.seek(0)
+            thumb = rgb.read()
+        if len(thumb) != 3 * THUMB_W * THUMB_H:
+            raise GuideError("截图缩略图损坏，请再试一次")
         return (jpeg, *jpeg_size(jpeg), thumb)
 
 
@@ -358,17 +385,48 @@ def is_blank(thumb):
     return sum(abs(cell - middle) <= BLANK_SHADE for cell in thumb) >= BLANK * len(thumb)
 
 
-def difference(old, new, covered=(), restless=()):
-    """Share (0..1) of the screen that looks different. Our own drawing, `covered`, does not count, nor do `restless` cells."""
-    if not old or len(old) != len(new):
-        return 1.0
+def hidden_cells(covered, restless):
     hidden = set(restless)
     for x1, y1, x2, y2 in covered:
         for y in range(max(int(y1 * THUMB_H) - 1, 0), min(int(y2 * THUMB_H) + 2, THUMB_H)):
             hidden.update(range(y * THUMB_W + max(int(x1 * THUMB_W) - 1, 0),
                                 y * THUMB_W + min(int(x2 * THUMB_W) + 2, THUMB_W)))
+    return hidden
+
+
+def difference(old, new, covered=(), restless=()):
+    """Share (0..1) of the screen that looks different. Our own drawing, `covered`, does not count, nor do `restless` cells."""
+    if not old or len(old) != len(new):
+        return 1.0
+    hidden = hidden_cells(covered, restless)
     seen = [abs(a - b) >= CELL_CHANGED for i, (a, b) in enumerate(zip(old, new)) if i not in hidden]
     return sum(seen) / len(seen) if seen else 0.0
+
+
+def target_changed(old, new, targets, covered, restless):
+    """A card or menu item can move away without changing much of the whole screen."""
+    if not targets or not old or len(old) != len(new):
+        return False
+    hidden = hidden_cells(covered, restless)
+
+    def middle(a, b, size):
+        # Only the inner 60% in each direction, clear of even a round outline.
+        lo, hi = round((0.8 * a + 0.2 * b) * size), round((0.2 * a + 0.8 * b) * size)
+        if lo >= hi:
+            lo = min(size - 1, int((a + b) * 0.5 * size))
+            hi = lo + 1
+        return range(max(0, lo), min(size, hi))
+
+    for x1, y1, x2, y2 in targets:
+        xs, ys = middle(x1, x2, THUMB_W), middle(y1, y2, THUMB_H)
+        cells = [y * THUMB_W + x for y in ys for x in xs if y * THUMB_W + x not in hidden]
+        if not cells or len(cells) < len(xs) * len(ys) / 2:
+            continue
+        # A single bright pixel or an idle animation should not dismiss a whole set of steps.
+        threshold = CELL_CHANGED * (3 if len(cells) < 4 else 1.5)
+        if sum(abs(old[i] - new[i]) >= threshold for i in cells) >= 0.4 * len(cells):
+            return True
+    return False
 
 
 def clean_mark(m, width, height):
@@ -983,7 +1041,7 @@ class Plugin:
             self.settings["captions"] = True
         # one seat for the main coach, and one for each AI when it is a second voice
         self.workers = {seat: None for seat in ("main", *COACHES)}
-        self.idle_timer = self.idle_task = None
+        self.idle_timers, self.idle_tasks = {}, set()
         self.worker_locks = {seat: asyncio.Lock() for seat in self.workers}
         self.voices = {}  # by AI, the last question to it
         self.busy = False
@@ -998,7 +1056,6 @@ class Plugin:
         self.look_logged = False
         self.notes = self._load_notes()
         self.notes_epoch = 0
-        self.depth = "answer"  # of the answer being written
         self.note_title = ""  # of the Steam note that the replies go to now
         self.scene = None  # game, title, when it was last seen
         self.last_hint = None
@@ -1024,9 +1081,10 @@ class Plugin:
 
     async def _unload(self):
         self.buttons.stopping.set()
-        if self.idle_timer:
-            self.idle_timer.cancel()
-        if tasks := {voice.task for voice in self.voices.values()} | {t for t in (self.left_task, self.idle_task) if t}:
+        for timer in self.idle_timers.values():
+            timer.cancel()
+        self.idle_timers.clear()
+        if tasks := {voice.task for voice in self.voices.values()} | self.idle_tasks | ({self.left_task} if self.left_task else set()):
             for task in tasks:
                 task.cancel()
             await asyncio.wait(tasks)
@@ -1060,10 +1118,11 @@ class Plugin:
     async def get_settings(self):
         return self.settings
 
-    def _for(self, game):
+    def _for(self, game, stored=None):
         """The settings as they are for this game."""
-        own = self.settings["games"].get(game)
-        return {**self.settings, **{k: v for k, v in own.items() if k in PER_GAME}} if own else self.settings
+        stored = self.settings if stored is None else stored
+        own = stored["games"].get(game, {})
+        return {**stored, **{k: v for k, v in own.items() if k in PER_GAME}}
 
     async def set_setting(self, key, value, game=""):
         """Changes the game's own value if it has its own settings. The key "own" gives it some, or takes them away."""
@@ -1108,9 +1167,12 @@ class Plugin:
 
     async def get_coaches(self):
         """Which AI programs are installed on this Deck and signed in."""
+        return await self._refresh_coaches(COACHES)
+
+    async def _refresh_coaches(self, keys):
         async with self.coaches_lock:
             now = time.monotonic()
-            stale = [key for key in COACHES if now >= self.coaches_until.get(key, 0)]
+            stale = [key for key in keys if now >= self.coaches_until.get(key, 0)]
             if not stale:
                 return self.coaches
             found = await asyncio.gather(*(find_claude() if key == "claude" else find_by_starting(key)
@@ -1124,14 +1186,16 @@ class Plugin:
                 cached[key] = {"id": key, "name": name, **result}
                 ttl = self.COACHES_KEEP if result["state"] == "ready" else self.COACHES_RETRY
                 self.coaches_until[key] = time.monotonic() + ttl
-            self.coaches = [cached[key] for key in COACHES]
+            self.coaches = [cached[key] for key in COACHES if key in cached]
             return self.coaches
 
     async def _available(self, coach):
         """Uses what is known already: looking again at every question would cost the game something."""
         if not find_program(PROGRAMS[coach]):
             return False
-        return any(c["id"] == coach and c["state"] == "ready" for c in self.coaches or await self.get_coaches())
+        if time.monotonic() >= self.coaches_until.get(coach, 0):
+            await self._refresh_coaches([coach])
+        return any(c["id"] == coach and c["state"] == "ready" for c in self.coaches)
 
     # notes ------------------------------------------------------------------
     @property
@@ -1175,12 +1239,15 @@ class Plugin:
         """Called as soon as the button goes down, so that the first word is not lost. A short press cancels it again."""
         self.talk += 1
         talk = self.talk
+        settings = self._for(game)
         async with self.talk_lock:
             if talk != self.talk:
                 return {}
             try:
                 if not await self._available("codex"):
                     raise GuideError("长按说话要靠 Codex 来听，请先在桌面模式安装并登录 Codex")
+                if talk != self.talk:
+                    return {}
                 await self.recorder.start()
             except GuideError as e:
                 return {"error": str(e)}
@@ -1191,12 +1258,11 @@ class Plugin:
         def still():
             return talk == self.talk and self.recorder.proc
         self.loop.call_later(Recorder.MAX_SECONDS + 5, lambda: still() and asyncio.ensure_future(self.cancel_talk()))  # the guide should have ended it
-        self.loop.call_later(self.LISTEN_AFTER, lambda: still() and self._listen_early(game))
+        self.loop.call_later(self.LISTEN_AFTER, lambda: still() and self._listen_early(settings))
         return {}
 
-    def _listen_early(self, game):
+    def _listen_early(self, settings):
         """For a coach that can't hear: starting Codex takes a second or two, which pass while the player speaks."""
-        settings = self._for(game)
         if settings["coach"] == "codex" or self.listener:
             return
 
@@ -1236,15 +1302,19 @@ class Plugin:
         if not self.sounds:
             await self._stop_listener()
 
-    async def _write_down(self, recording, game):
+    async def _write_down(self, recording, settings):
         """What the player says, in words. Empty if nothing can be made out."""
         started, done = time.monotonic(), False
 
         async def on_text(_):
             pass
         try:
-            self._listen_early(game)
+            self._listen_early(settings)
             worker = await asyncio.shield(self.listener)
+            if worker.model != settings["codex_model"]:  # a queued question may use a different model
+                await self._stop_listener()
+                self._listen_early(settings)
+                worker = await asyncio.shield(self.listener)
             if worker.used:
                 await worker.forget()
             text = await worker.ask(None, "Write down the question.", on_text, self.sounds[recording])
@@ -1260,8 +1330,12 @@ class Plugin:
         """Keep what is on the screen now for a question that may have to wait. `covered`: where our own drawing is."""
         self.shot += 1
         shot = self.shot
+        # _save replaces the settings and any changed per-game dictionaries. Keep the
+        # original choices with the picture, even while earlier questions are answered.
+        stored = self.settings
+        self._watch_idle()
         try:
-            self.shots[shot] = (*await capture(), list(covered))
+            self.shots[shot] = (await capture(), list(covered), stored)
             self._trim(self.shots)
             return {"shot": shot}
         except GuideError as e:
@@ -1280,32 +1354,39 @@ class Plugin:
     def worker(self):
         return self.workers["main"]
 
-    def _watch_idle(self):
-        if self.idle_timer:
-            self.idle_timer.cancel()
+    def _watch_idle(self, seat="main"):
+        if timer := self.idle_timers.pop(seat, None):
+            timer.cancel()
+        if self.buttons.stopping.is_set():
+            return
 
         def due():
-            self.idle_task = asyncio.create_task(self._stop_idle())
-        self.idle_timer = self.loop.call_later(IDLE_STOP, due)
+            del self.idle_timers[seat]
+            task = asyncio.create_task(self._stop_idle(seat))
+            self.idle_tasks.add(task)
+            task.add_done_callback(self.idle_tasks.discard)
+        delay = IDLE_STOP if seat == "main" else SECOND_IDLE_STOP
+        self.idle_timers[seat] = self.loop.call_later(delay, due)
 
-    async def _stop_idle(self):
-        """Give the game its memory back. The next question starts them again, which takes a second or two."""
-        for seat in self.workers:
-            async with self.worker_locks[seat]:  # a question that comes now waits, and then gets a new one
-                voice = self.voices.get(seat)
-                if not self.busy and (not voice or voice.task.done()):
-                    await self._drop_worker(seat)
-        if any(self.workers.values()) or self.busy:
-            self._watch_idle()  # one was at work
-        else:
-            self.sounds.clear()
-            self.shots.clear()
-            await self._stop_listener()
-
-    async def _get_worker(self, game, seat="main"):
-        self._watch_idle()
+    async def _stop_idle(self, seat):
+        """A main-only question must not keep other AI processes alive."""
         async with self.worker_locks[seat]:
-            settings = self._for(game)
+            if seat in self.idle_timers:  # used again while we waited for the lock
+                return
+            voice = self.voices.get(seat)
+            if (seat == "main" and (self.busy or self.recorder.proc)) or (voice and not voice.task.done()):
+                self._watch_idle(seat)
+                return
+            await self._drop_worker(seat)
+            if seat == "main" and seat not in self.idle_timers and not self.busy:
+                self.sounds.clear()
+                self.shots.clear()
+                await self._stop_listener()
+
+    async def _get_worker(self, game, seat="main", *, settings=None):
+        settings = settings or self._for(game)
+        self._watch_idle(seat)
+        async with self.worker_locks[seat]:
             coach = settings["coach"] if seat == "main" else seat
             model = settings["model" if coach == "claude" else f"{coach}_model"]
             role = ("second" if seat != "main" else "words" if not settings["marks"]
@@ -1323,10 +1404,11 @@ class Plugin:
     async def warm_up(self, game):
         """Start the coach early (it takes seconds). Sends nothing."""
         if not self.busy:
+            settings = self._for(game)
             try:
-                await self._get_worker(game)
+                await self._get_worker(game, settings=settings)
             except GuideError as e:
-                self.coaches_until.pop(self._for(game)["coach"], None)
+                self.coaches_until.pop(settings["coach"], None)
                 return {"error": str(e)}
         return {}
 
@@ -1339,7 +1421,7 @@ class Plugin:
             if coach not in self.voices or self.voices[coach].task.done():
                 await self._drop_worker(coach)
 
-    async def look(self, covered):
+    async def look(self, covered, targets=()):
         """Compare the screen with the last one the coach saw, without asking anyone.
 
         changed: it is a different picture. settled: it has stopped moving since the previous look.
@@ -1358,11 +1440,14 @@ class Plugin:
         if thumb is None:
             return {"changed": self.asked_thumb is None, "settled": True, "skip": False}
         restless = self._restless(thumb)
+        # Keep the local signal separate: losing a target must never trigger another AI request.
+        moved = target_changed(self.asked_thumb, thumb, targets, covered + self.asked_covered, restless)
+        covered = covered + list(targets)
         changed = difference(self.asked_thumb, thumb, covered + self.asked_covered, restless) >= CHANGED
         settled = difference(self.prev_thumb, thumb, covered + self.prev_covered, restless) < SETTLED
         self.prev_thumb, self.prev_covered = thumb, covered
         skip = changed and settled and (is_blank(thumb) or self._was_seen(thumb, covered, restless))
-        return {"changed": changed, "settled": settled, "skip": skip}
+        return {"changed": changed, "settled": settled, "skip": skip, "targetChanged": moved}
 
     def _restless(self, thumb):
         now = time.monotonic()
@@ -1396,13 +1481,15 @@ class Plugin:
         for voice in voices.values():
             await voice.cancel()
 
-    def _question(self, game, question, width, height, steam_lang, seat="main", spoken=False):
+    def _question(self, game, question, width, height, steam_lang, seat="main", spoken=False, *, settings=None):
+        settings = settings or self._for(game)
+        depth = settings["depth"]
         text = [f"Screenshot size: {width}x{height} pixels. Game: {game or 'none, this is the Steam menu'}."]
-        if self.settings["language"]:
-            text.append(f"The player chose this language in the settings: {self.settings['language']}.")
+        if settings["language"]:
+            text.append(f"The player chose this language in the settings: {settings['language']}.")
         else:
             text.append(f"Language used so far: {self.langs.get(game) or 'none yet'}. Language of Steam: {steam_lang}.")
-        if goal := str(self.settings["goals"].get(game, "")).strip():
+        if goal := str(settings["goals"].get(game, "")).strip():
             text.append(f"The player's overall goal: {goal}")
         if notes := self.notes.get(game):
             text.append(f"{'Your notes' if seat == 'main' else 'The coach\'s notes'} so far: {notes}")
@@ -1412,9 +1499,9 @@ class Plugin:
             text.append(f"The scene so far: {self.scene[1]}")
         if seat == "main" and self.note_title:
             text.append(f"The title so far: {self.note_title}")
-        if limit := LIMITS.get(self.depth if seat == "main" else {"point": "nudge"}.get(self.depth, self.depth)):  # only the coach can point
+        if limit := LIMITS.get("nudge" if seat != "main" and depth == "point" else depth):  # only the coach can point
             text.append(limit + LIMIT_RULE)
-            if self.depth == "point" and seat == "main" and not self._for(game)["marks"]:
+            if depth == "point" and seat == "main" and not settings["marks"]:
                 text.append("Marks are switched off, so name the things to look at in hint instead.")
         if question == VOICE:
             text += [VOICE_RULE, ASK_RULE]
@@ -1432,10 +1519,10 @@ class Plugin:
         recording = question if re.fullmatch(VOICE + r"\d+", question) else None
         if recording:
             question = VOICE
-        settings = self._for(game)
+        saved = self.shots.get(shot)
+        settings = self._for(game, saved[2] if saved else None)
         coach_id = settings["coach"]
         self.note_title = note_title
-        self.depth = settings["depth"]
         started = time.monotonic()
         try:
             before, self.voices = self.voices, {}
@@ -1445,8 +1532,8 @@ class Plugin:
                 return {"cancelled": True}
             if shot is None:
                 jpeg, width, height, thumb = await capture()
-            elif shot in self.shots:
-                jpeg, width, height, thumb, covered = self.shots[shot]
+            elif saved:
+                (jpeg, width, height, thumb), covered, _ = saved
             else:
                 raise GuideError("截图已经不在了，请再问一次")
             if self.cancelled:
@@ -1457,7 +1544,7 @@ class Plugin:
             if recording and coach_id != "codex":
                 if recording not in self.sounds:
                     raise GuideError("录音已经不在了，请再说一次")
-                self.answer_task = asyncio.create_task(self._write_down(recording, game))
+                self.answer_task = asyncio.create_task(self._write_down(recording, settings))
                 try:
                     question = heard = await asyncio.wait_for(self.answer_task, ASK_TIMEOUT)
                 except asyncio.CancelledError:
@@ -1467,21 +1554,24 @@ class Plugin:
                     return {"cancelled": True}
                 if not heard:
                     return {"error": "没听清，请再说一次", "unheard": True}
-            states = {c["id"]: c["state"] for c in self.coaches or []}
+            # An expired negative result must reach _available in the background.
+            now = time.monotonic()
+            states = {c["id"]: c["state"] for c in self.coaches if now < self.coaches_until.get(c["id"], 0)}
             others = [c for c in COACHES if c != coach_id and settings["both"] and settings["captions"] and not auto and question != VOICE  # only the coach can hear it
                       and states.get(c, "ready") == "ready" and find_program(PROGRAMS[c])]
-            await decky.emit("captured", auto, pick_colors(thumb, self.settings["crab"]), others, run_id)
+            await decky.emit("captured", auto, pick_colors(thumb, settings["crab"]), others, run_id, coach_id)
             if self.cancelled:
                 return {"cancelled": True}
             for coach in others:
                 voice = self.voices[coach] = SecondVoice()
                 voice.task = asyncio.create_task(self._ask_second(
-                    coach, voice, before.get(coach), run_id, game, question, jpeg, width, height, steam_lang, bool(heard)))
+                    coach, voice, before.get(coach), run_id, game, question, jpeg, width, height, steam_lang, bool(heard), settings))
             epoch, shown, first = self.notes_epoch, None, None
-            with_marks = settings["marks"] and self.depth != "nudge"
+            with_marks = settings["marks"] and settings["depth"] != "nudge"
+            mark_colors = {}  # only this screenshot, shared by partial and final replies
 
             def no_order(marks):
-                if self.depth == "point":  # an order to do things in would be the answer
+                if settings["depth"] == "point":  # an order to do things in would be the answer
                     for mark in marks:
                         mark.pop("step", None)
 
@@ -1489,17 +1579,17 @@ class Plugin:
                 nonlocal shown, first
                 lang, hint, marks = parse_partial(so_far, width, height)
                 no_order(marks)
-                partial = lang, hint, color_marks(marks, thumb) if with_marks else []
+                partial = lang, hint, color_marks(marks, thumb, mark_colors) if with_marks else []
                 if partial != shown and (hint or partial[2]):
                     first = first or time.monotonic() - started
                     shown = partial
                     await decky.emit("partial", run_id, *partial)
 
             async def ask():
-                self.asking = await self._get_worker(game)
+                self.asking = await self._get_worker(game, settings=settings)
                 if self.cancelled:
                     return None
-                given = jpeg, self._question(game, question, width, height, steam_lang, spoken=bool(heard)), on_text
+                given = jpeg, self._question(game, question, width, height, steam_lang, spoken=bool(heard), settings=settings), on_text
                 if question != VOICE:
                     return await self.asking.ask(*given)
                 if recording not in self.sounds:
@@ -1518,11 +1608,11 @@ class Plugin:
                 return {"cancelled": True}
             answer = parse_answer(text, width, height, name, with_marks)
             no_order(answer["marks"])
-            color_marks(answer["marks"], thumb)
+            color_marks(answer["marks"], thumb, mark_colors)
             notes = answer.pop("notes")
             if notes and epoch == self.notes_epoch:
                 self._save_notes(game, notes)
-            if answer["lang"] and not question.strip() and not self.settings["language"]:  # neither says what the game is in
+            if answer["lang"] and not question.strip() and not settings["language"]:  # neither says what the game is in
                 self.langs[game] = answer["lang"]
             self.seen.append([time.monotonic(), grey(thumb), self.asked_covered])
             self.last_hint = (game, answer["hint"], time.monotonic())
@@ -1560,7 +1650,7 @@ class Plugin:
             self.left[coach].update(worker.left)
             await decky.emit("left", coach, list(self.left[coach].values()))
 
-    async def _ask_second(self, coach, voice, before, run_id, game, question, jpeg, width, height, steam_lang, spoken=False):
+    async def _ask_second(self, coach, voice, before, run_id, game, question, jpeg, width, height, steam_lang, spoken, settings):
         """Emits "second": run, who, language, the words so far, whether that is all, what went wrong."""
         name, started, shown = COACHES[coach], time.monotonic(), ""
 
@@ -1575,14 +1665,16 @@ class Plugin:
                 await say(lang, hint, False)
 
         async def ask():
-            worker = await self._get_worker(game, coach)
+            worker = await self._get_worker(game, coach, settings=settings)
             if voice.cancelled:
                 return None
             voice.worker = worker
             try:
-                return await worker.ask(jpeg, self._question(game, question, width, height, steam_lang, "second", spoken), on_text)
+                text = self._question(game, question, width, height, steam_lang, "second", spoken, settings=settings)
+                return await worker.ask(jpeg, text, on_text)
             finally:
                 voice.worker = None
+                self._watch_idle(coach)
         try:
             if before and not before.task.done():  # one process, one question at a time
                 await asyncio.wait({before.task}, timeout=5)

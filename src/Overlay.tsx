@@ -1,8 +1,9 @@
 import { addEventListener, removeEventListener } from "@decky/api";
 import * as DeckyUI from "@decky/ui";
 import { CSSProperties, FC, useCallback, useEffect, useRef, useState } from "react";
-import { hintFont, isRightToLeft, loadHintFont, plainFont } from "./font";
+import { hintFont, isRightToLeft, loadHintFont, neededFonts, plainFont } from "./font";
 import { Area, CoachId, guide, Lane, Left, Mark, useGuide } from "./guide";
+import { DOT, microphoneWave, waveHeights } from "./wave";
 
 // Steam's own hook that keeps its UI layer composited over the running game.
 // "Notification" is the level toasts use: visible, but the game keeps the input.
@@ -38,7 +39,7 @@ const EDGE = "rgba(0,0,0,.75)";
 const pct = (v: number) => `${v * 100}%`;
 const clamp = (v: number, lo: number, hi: number) => Math.min(Math.max(v, lo), hi);
 
-// Everything we draw carries this class, so that changes underneath it are not mistaken for the game's.
+// Opaque overlays hide the game. The hollow outlines are sent separately so we can check inside them.
 const INK = "skydeck-ink";
 const inkAreas = (root: HTMLElement | null): Area[] => {
   const all = root?.getBoundingClientRect();
@@ -112,21 +113,22 @@ const Logo: FC<{ path: string; color: string; mood: Mood }> = ({ path, color, mo
   );
 };
 
-const BARS = 9;
-
-/** In place of the crab or logo while the microphone is on: the latest sound in the middle, earlier ones moving outwards.
- * It changes only when the backend says how loud it is, ten times a second, and lies flat while nothing is heard. */
+/** CSS fills the gaps between microphone samples, without rendering React on each frame. */
 const Wave: FC<{ color: string }> = ({ color }) => {
-  const [levels, setLevels] = useState<number[]>([]);
+  const [heights, setHeights] = useState(() => waveHeights());
   useEffect(() => {
-    const onLevel = (level: number) => setLevels((old) => [level, ...old].slice(0, (BARS + 1) / 2));
+    const advance = microphoneWave();
+    const onLevel = (level: number) => setHeights(advance(level));
     addEventListener("level", onLevel);
     return () => { removeEventListener("level", onLevel); };
   }, []);
   return (
-    <div style={{ width: 54, height: 36, flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center", gap: 2, opacity: 0.9 }}>
-      {Array.from({ length: BARS }, (_, i) =>
-        <div key={i} style={{ width: 4, borderRadius: 2, background: color, height: 4 + 32 * (levels[Math.abs(i - (BARS - 1) / 2)] ?? 0) }} />)}
+    <div style={{ width: 54, height: 36, flexShrink: 0, contain: "strict", display: "flex", alignItems: "center", justifyContent: "center", gap: 3, opacity: 0.9 }}>
+      {heights.map((height, i) =>
+        <div key={i} style={{
+          width: DOT, height, borderRadius: DOT / 2, background: color,
+          transition: `height ${height === DOT ? 190 : 120}ms cubic-bezier(0.22, 0.7, 0.32, 1)`,
+        }} />)}
     </div>
   );
 };
@@ -266,7 +268,7 @@ const Step: FC<{ x: number; y: number; step: number; color: string }> = ({ x, y,
 
 const Shape: FC<{ mark: Mark; lang: string }> = ({ lang, mark: { type, label, x1, y1, x2, y2, step, color = YELLOW } }) => {
   return <>
-    <div className={INK} style={{
+    <div style={{
       position: "absolute", left: pct(x1), top: pct(y1), width: pct(x2 - x1), height: pct(y2 - y1),
       margin: -6, padding: 6, boxSizing: "content-box",
       border: `4px solid ${color}`, borderRadius: type === "circle" ? "50%" : 10,
@@ -278,21 +280,17 @@ const Shape: FC<{ mark: Mark; lang: string }> = ({ lang, mark: { type, label, x1
 };
 
 export const Overlay: FC = () => {
-  const { game, phase, lang, hint, hintRead, words, run, marks, colors, looking, settings, recording, snapping, notice, queued, others, voices, lane: first, passing, left } = useGuide();
+  const { game, phase, lang, hint, hintRead, words, run, activeCoach, marks, colors, looking, settings, recording, snapping, notice, queued, others, voices, lane: first, passing, left } = useGuide();
   const root = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     guide.inkAreas = () => inkAreas(root.current);
     return () => { guide.inkAreas = () => []; };
   }, []);
-  const attach = useCallback((el: HTMLDivElement | null) => {
-    root.current = el;
-    if (el) loadHintFont(el.ownerDocument);
-  }, []);
   const atRest = !!game.name && !!settings?.crab_idle;
   const busy = recording || !!notice || phase === "thinking" || phase === "showing" || phase === "error";
   const problem = notice || (phase === "error" ? hint : "");
   const mood: Mood = recording ? "listening" : phase === "thinking" ? "thinking" : problem ? "failed" : "resting";
-  const coach = settings?.coach ?? "claude";
+  const coach = activeCoach ?? settings?.coach ?? "claude";
   const own = coach === "claude" ? colors.crab : colors.logo;
   const pinned = !!settings?.pinned;
   const inLane = (lane: number) => colors.lanes[Math.min(lane, colors.lanes.length - 1)];
@@ -306,6 +304,11 @@ export const Overlay: FC = () => {
     if (v.hint && (pinned || !v.read) && lane > first)
       captions.push({ run, text: v.hint, lang: v.lang, lane, colors: inLane(lane), sign: v.coach, onRead: () => guide.onSecondRead(v.coach) });
   }
+  const fonts = neededFonts(captions);
+  const attach = useCallback((el: HTMLDivElement | null) => {
+    root.current = el;
+    if (el) loadHintFont(el.ownerDocument, fonts);
+  }, [fonts]);
   // gamescope only takes a screenshot when a new frame arrives, and a still menu never sends
   // any. One faint blinking pixel does.
   const tick = looking || snapping || phase === "capturing";

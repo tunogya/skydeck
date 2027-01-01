@@ -364,6 +364,58 @@ test("automatic guidance looks no more often than is of use", async t => {
   assert.equal(looks, 0);
 });
 
+test("long idle periods slow down checks, motion and manual questions restore fast checks", async t => {
+  const looks = [];
+  let picture = { changed: false, settled: true };
+  const { guide, tap, requests } = setup(t, {
+    get_settings: async () => ({ captions: true, interval: 10 }),
+    look: async () => { looks.push(Date.now()); return picture; },
+  });
+  guide.setAuto(true);
+  await pass(t, 180);
+  const gaps = looks.slice(1).map((at, i) => at - looks[i]);
+  assert.deepEqual([...new Set(gaps)], [2000, 5000, 10000, 15000]);
+  assert.equal(gaps.at(-1), 15000);
+  assert.equal(requests.length, 0);
+  picture = { changed: true, settled: false };
+  await pass(t, 10); // 183 s, then 185 s, 187 s, 189 s
+  assert.equal(looks.at(-1) - looks.at(-2), 2000);
+  picture = { changed: false, settled: true };
+  await pass(t, 140);
+  const before = looks.length;
+  await tap();
+  assert.equal(requests.length, 1);
+  requests[0].resolve({ hint: "ok" });
+  await nextTurn();
+  guide.dismiss();
+  await pass(t, 4);
+  assert.ok(looks.length > before);
+});
+
+test("only visible comments need fonts, once per document and subset", () => {
+  const exports = {};
+  const require = name => ({ default: Buffer.from(name).toString("base64") });
+  runInNewContext(compile("font"), { exports, require, atob, console });
+  const { neededFonts, loadHintFont } = exports;
+  class FontFace {
+    constructor(family, bytes) {
+      this.family = family;
+      assert.match(Buffer.from(bytes).toString(), /smiley-sans/);
+    }
+    async load() {}
+  }
+  const doc = { defaultView: { FontFace }, fonts: new Set() };
+  const show = (...captions) => loadHintFont(doc, neededFonts(captions));
+  show();
+  show({ lang: "ja", text: "左" }, { lang: "zh-Hant", text: "開門" });
+  assert.equal(doc.fonts.size, 0);
+  show({ lang: "en", text: "Go left…" });
+  assert.deepEqual([...doc.fonts].map(f => f.family), ["Skydeck Latin"]);
+  show({ lang: "en", text: "Use 火球" });
+  show({ lang: "zh", text: "火球" });
+  assert.equal(doc.fonts.size, 5);
+});
+
 test("automatic guidance pauses at the hourly limit and when the plan runs low", async t => {
   const { guide, requests, events } = setup(t, { get_settings: async () => ({ captions: true, coach: "claude", interval: 10, auto_limit: 2 }) });
   const answer = async () => { requests.at(-1).resolve({ hint: "x" }); await nextTurn(); guide.dismiss(); };
@@ -390,6 +442,24 @@ test("automatic guidance pauses at the hourly limit and when the plan runs low",
   assert.deepEqual([requests.length, guide.state.paused.why, guide.state.paused.until], [4, "plan", soon * 1000]);
   await pass(t, 50);
   assert.equal(requests.length, 5);
+});
+
+test("the microphone starts as dots, carries a pulse outwards and settles back into dots", () => {
+  const wave = {};
+  runInNewContext(compile("wave"), { exports: wave });
+  const next = wave.microphoneWave(), dots = wave.waveHeights();
+  assert.ok(dots.every(height => height === wave.DOT));
+  assert.deepEqual(next(0.04), dots);
+  const pulse = next(1), centre = Math.floor(dots.length / 2);
+  assert.ok(pulse[centre] > 20);
+  assert.equal(pulse[centre + 2], wave.DOT);
+  const echo = next(0);
+  assert.equal(echo[centre], wave.DOT);
+  assert.ok(echo[centre - 2] > wave.DOT && echo[centre + 2] > wave.DOT);
+  next(0);
+  next(0);
+  assert.deepEqual(next(0), dots);
+  for (let i = 0; i < 30; i++) assert.ok(next(1).every(height => height >= wave.DOT && height <= 36));
 });
 
 test("a short press asks about the picture, and its recording is thrown away", async t => {
@@ -484,6 +554,122 @@ test("marks are out of sight only while the picture is taken, and stay while the
   assert.deepEqual([guide.state.phase, guide.state.marks.length], ["thinking", 0]);
 });
 
+test("a missed look is retried and motion clears numbered annotations without cutting off the comment", async t => {
+  let looks = 0;
+  const { guide, requests, tap } = setup(t, {
+    look: async () => ++looks === 1 ? { error: "temporary" } : { changed: true, settled: false },
+  });
+  await tap();
+  requests[0].resolve({ hint: "keep reading", marks: [{ step: 1 }, {}] });
+  await nextTurn();
+  await pass(t, 1);
+  assert.equal(guide.state.marks.length, 2);
+  await pass(t, 1);
+  assert.deepEqual([guide.state.marks.length, guide.state.hint, guide.state.phase], [0, "keep reading", "showing"]);
+  await pass(t, 4);
+  assert.equal(looks, 2);
+});
+
+test("a stationary target stays until it moves, even when the rest of the scene never changes", async t => {
+  let moved = false;
+  const { guide, requests, tap } = setup(t, {
+    look: async () => ({ changed: false, targetChanged: moved, settled: true }),
+  });
+  await tap();
+  requests[0].resolve({ hint: "stay", marks: [{ x1: 0.1, y1: 0.1, x2: 0.2, y2: 0.2 }] });
+  await nextTurn();
+  await pass(t, 3);
+  assert.equal(guide.state.marks.length, 1);
+  moved = true;
+  await pass(t, 1);
+  assert.deepEqual([guide.state.marks.length, guide.state.hint], [0, "stay"]);
+});
+
+test("local motion clears streamed steps for good while the full picture stays the same", async t => {
+  const mark = { x1: 0.5, y1: 0.4, x2: 0.6, y2: 0.7, step: 1 };
+  const looks = [];
+  const { guide, requests, events, tap } = setup(t, {
+    look: async (covered, targets) => {
+      looks.push(targets);
+      return { changed: false, targetChanged: true, settled: true };
+    },
+  });
+  await tap();
+  const { run, resolve } = requests[0];
+  events.partial(run, "en", "first", [mark]);
+  await pass(t, 2);
+  assert.deepEqual([...looks[0][0]], [0.5, 0.4, 0.6, 0.7]);
+  assert.equal(guide.state.marks.length, 0);
+  events.partial(run, "en", "next", [mark]);
+  resolve({ hint: "final", marks: [mark] });
+  await nextTurn();
+  assert.deepEqual([guide.state.marks.length, guide.state.hint], [0, "final"]);
+});
+
+test("local changes clear automatic annotations without asking again", async t => {
+  let looks = 0;
+  const { guide, requests } = setup(t, {
+    look: async () => ({ changed: ++looks === 1, settled: true, targetChanged: looks > 1 }),
+  });
+  guide.setAuto(true);
+  await pass(t, 3);
+  requests[0].resolve({ hint: "keep", marks: [{ step: 1 }] });
+  await nextTurn();
+  await pass(t, 2);
+  assert.deepEqual([guide.state.marks.length, guide.state.hint, requests.length], [0, "keep", 1]);
+});
+
+test("annotations expire from their first appearance even with a slow stream and a stuck look", async t => {
+  const { guide, requests, tap, events } = setup(t, {
+    look: () => new Promise(() => {}),
+    get_settings: async () => ({ marks: true, captions: true, pinned: true }),
+  });
+  await tap();
+  const { run, resolve } = requests[0];
+  events.partial(run, "en", "first", [{ step: 1 }]);
+  await pass(t, 9);
+  events.partial(run, "en", "second", [{ step: 1 }, { step: 2 }]);
+  assert.equal(guide.state.marks.length, 2);
+  await pass(t, 1);
+  assert.equal(guide.state.marks.length, 0);
+  events.partial(run, "en", "more", [{}]);
+  assert.equal(guide.state.marks.length, 0);
+  resolve({ hint: "final", marks: [{ step: 1 }] });
+  await nextTurn();
+  guide.onHintRead();
+  assert.deepEqual([guide.state.marks.length, guide.state.hint, guide.state.phase], [0, "final", "showing"]);
+});
+
+test("a new answer gets its own annotation deadline even with comments off", async t => {
+  const { guide, requests, tap } = setup(t, {
+    get_settings: async () => ({ marks: true, captions: false }),
+    look: async () => ({ changed: false, settled: true }),
+  });
+  await tap();
+  requests[0].resolve({ marks: [{}] });
+  await nextTurn();
+  await pass(t, 7);
+  await tap();
+  requests[1].resolve({ marks: [{ step: 2 }] });
+  await nextTurn();
+  await pass(t, 9);
+  assert.equal(guide.state.marks[0].step, 2);
+  await pass(t, 1);
+  assert.deepEqual([guide.state.marks.length, guide.state.phase], [0, "idle"]);
+});
+
+test("automatic guidance clears annotations before a moving picture settles", async t => {
+  let looks = 0;
+  const { guide, requests } = setup(t, { look: async () => ({ changed: true, settled: ++looks === 1 }) });
+  guide.setAuto(true);
+  await pass(t, 3);
+  requests[0].resolve({ hint: "text", marks: [{ step: 1 }] });
+  await nextTurn();
+  assert.equal(guide.state.marks.length, 1);
+  await pass(t, 2);
+  assert.deepEqual([guide.state.marks.length, guide.state.hint, requests.length], [0, "text", 1]);
+});
+
 test("captions slide on whatever the player does, and new ones take a free lane", async t => {
   const { guide, router, requests, events, tap } = setup(t, { look: async () => ({}) });
   const passing = () => [...guide.state.passing].map(p => [p.text, p.lane]);
@@ -533,6 +719,67 @@ test("questions wait in line with their own pictures, cancel nothing, and three 
   requests[3].resolve({ error: "failed" });
   await nextTurn();
   assert.deepEqual([guide.state.phase, cancelled.length], ["error", 0]);
+});
+
+test("a held question reserves the last slot while a menu question arrives", async t => {
+  const { guide, requests, events, tap, hold, shots } = setup(t);
+  await tap(); await tap(); await hold();
+  const menu = guide.askFromMenu("extra");
+  t.mock.timers.tick(700);
+  await menu;
+  assert.match(guide.state.notice, /最多同时处理 3 个/);
+  assert.equal(shots.length, 3);
+  requests[0].resolve({ hint: "first" }); // the line can advance while recording
+  await nextTurn();
+  events.button(false);
+  await nextTurn();
+  requests[1].resolve({ hint: "second" });
+  await nextTurn();
+  assert.deepEqual([requests[2].question, requests[2].shot, guide.state.queued], ["/voice", 3, 0]);
+});
+
+test("switching off captions still lets a second coach finish and release the queue", async t => {
+  const { guide, requests, events, tap, noted } = setup(t, {
+    get_settings: async () => ({ captions: true, both: true, steam_notes: true }),
+    set_setting: async () => ({ captions: false, both: true, steam_notes: true }),
+  });
+  await tap(); await tap();
+  const first = requests[0];
+  events.captured(false, {}, ["codex"], first.run, "claude");
+  first.resolve({ hint: "main", marks: [{ step: 1 }] });
+  await nextTurn();
+  await guide.save("captions", false);
+  events.second(first.run, "codex", "en", "partial", false, "");
+  assert.deepEqual([guide.state.voices.length, requests.length], [0, 1]);
+  events.second(first.run, "codex", "en", "done", true, "");
+  await nextTurn();
+  assert.deepEqual([requests.length, requests[1].shot, guide.state.queued, noted.length], [2, 2, 0, 1]);
+});
+
+test("a release before the game timer ticks cannot send an old picture to the new game", async t => {
+  const { router, events, talked, requests, hold } = setup(t);
+  await hold();
+  t.mock.timers.tick(500);
+  router.MainRunningApp = { appid: 2, display_name: "Other" };
+  events.button(false);
+  await nextTurn();
+  assert.deepEqual([talked.at(-1), requests.length], ["cancel", 0]);
+});
+
+test("the coach that received the picture keeps its sign after a settings change", async t => {
+  const { guide, requests, events, tap } = setup(t, {
+    get_settings: async () => ({ captions: true, both: true, coach: "claude" }),
+    set_setting: async () => ({ captions: true, both: true, coach: "codex" }),
+  });
+  await tap(); await tap();
+  const first = requests[0];
+  events.captured(false, {}, ["codex"], first.run, "claude");
+  await guide.save("coach", "codex");
+  assert.equal(guide.state.activeCoach, "claude");
+  first.resolve({ hint: "main" });
+  events.second(first.run, "codex", "en", "second", true, "");
+  await nextTurn();
+  assert.deepEqual(Array.from(guide.state.passing, p => p.sign), ["claude", "codex"]);
 });
 
 test("an error and another game empty the line", async t => {
