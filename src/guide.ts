@@ -52,7 +52,7 @@ export interface Colors { crab: string; logo: string; error: string; lanes: Lane
 export interface Lane { text: string; edge: string; crab: string; logo: string }
 /** What an AI that is not the main coach has to say. */
 export interface Second { coach: CoachId; lang: string; hint: string; done: boolean; read: boolean }
-/** A caption of the question before, still sliding while the next one is asked and answered. */
+/** A caption that has lost its place to something newer, and still slides on until it has left the screen. */
 export interface Passing { run: number; lane: number; text: string; lang: string; sign?: CoachId }
 /** What is left of a limit of someone's plan: percent, and when it starts anew, in seconds since 1970. */
 export type Left = [percent: number, resets: number | null];
@@ -89,7 +89,7 @@ export interface State {
 
 const getSettings = callable<[], Settings>("get_settings");
 const setSetting = callable<[key: string, value: unknown, game: string], Settings>("set_setting");
-const analyze = callable<[game: string, question: string, auto: boolean, run: number, steamLang: string, noteTitle: string], Answer>("analyze");
+const analyze = callable<[game: string, question: string, auto: boolean, run: number, steamLang: string, noteTitle: string, covered: Area[]], Answer>("analyze");
 const look = callable<[covered: Area[]], Look>("look");
 const cancel = callable<[run: number], void>("cancel");
 export const getCoaches = callable<[], Coach[]>("get_coaches");
@@ -177,7 +177,7 @@ export class Guide {
 
   stop() {
     clearInterval(this.gameTimer);
-    this.dismiss();
+    this.clear();
     if (this.state.auto) this.setAuto(false);
     clearTimeout(this.autoTimer);
     removeEventListener("captured", this.onCaptured);
@@ -203,7 +203,7 @@ export class Guide {
   private syncGame = () => {
     const game = currentGame();
     if (game.id === this.state.game.id && game.name === this.state.game.name) return false;
-    this.dismiss();
+    this.clear();
     if (this.state.auto) this.setAuto(false);
     this.lastAsked = 0;
     this.autoAnswer = false;
@@ -280,24 +280,25 @@ export class Guide {
   /** An earlier caption has left the screen. */
   onPassed = (run: number, lane: number) => {
     this.set({ passing: this.state.passing.filter((p) => p.run !== run || p.lane !== lane) });
-    this.rest();
   };
 
-  /** What is sliding by right now and may go on doing so during the next question. */
-  private sliding(): Passing[] {
-    const { settings, phase, words, hint, hintRead, lang, run, lane, others, voices } = this.state;
-    if (settings?.pinned || phase === "error") return [];
+  /** Everything that slides by right now. Nothing the player does takes it away; it goes on until it has left the screen.
+   * Pinned captions never leave by themselves, so they are not among these. */
+  private sliding(others = this.state.others, voices = this.state.voices): Passing[] {
+    const { settings, phase, words, hint, hintRead, lang, run, lane, passing } = this.state;
+    if (settings?.pinned) return [];
     const sign = (coach: CoachId) => others.length ? coach : undefined;
     return [
-      ...(words && hint && !hintRead ? [{ run, lane, text: hint, lang, sign: sign(settings?.coach ?? "claude") }] : []),
-      ...voices.filter((v) => v.hint && v.done && !v.read && others.includes(v.coach))
+      ...passing,
+      ...(phase !== "error" && words && hint && !hintRead ? [{ run, lane, text: hint, lang, sign: sign(settings?.coach ?? "claude") }] : []),
+      ...voices.filter((v) => v.hint && !v.read && others.includes(v.coach))
         .map((v) => ({ run, lane: lane + 1 + others.indexOf(v.coach), text: v.hint, lang: v.lang, sign: v.coach })),
     ];
   }
 
-  /** Is another AI still thinking, or a caption besides the coach's still on the way? */
+  /** Is another AI still thinking, or its caption still on the way? */
   private talking() {
-    return this.state.passing.length > 0 || this.state.voices.some((v) => !(v.done && v.read));
+    return this.state.voices.some((v) => !(v.done && v.read));
   }
 
   /** Is there a pinned caption? It stays until the player closes it, the next question or the time limit. */
@@ -324,8 +325,10 @@ export class Guide {
     }
     // Not while an answer is being written: the last hint is not the one the player is waiting for.
     this.canAskOn = this.asking !== "manual" && !!this.state.lastHint && now - this.answeredAt < ASK_ON_MS;
-    const busy = this.asking === "manual" || this.state.phase !== "idle";
-    if (busy || this.asking) this.dismiss(); // automatic guidance may be asking without showing it
+    // Captions go by themselves, so with nothing else on the screen there is nothing to end.
+    const onlyWords = this.state.phase === "showing" && !this.state.marks.length && !this.pinned();
+    const busy = this.asking === "manual" || (this.state.phase !== "idle" && !onlyWords);
+    if (busy || onlyWords || this.asking) this.dismiss(); // automatic guidance may be asking without showing it
     if (busy) return;
     if (this.canAskOn) this.pressTimer = setTimeout(() => this.ask(), TWICE_MS); // a second press may follow
     else this.ask();
@@ -398,10 +401,12 @@ export class Guide {
     const settings = this.state.settings!;
     // What was just switched off also leaves the screen.
     if (before?.marks && !settings.marks) this.set({ marks: [] });
+    if (!before?.pinned && settings.pinned) this.set({ passing: [] });
     if (before?.captions && !settings.captions) this.set({ words: false, hintRead: true, voices: [], passing: [] });
     this.rest();
   }
 
+  /** End what is going on. Captions slide on. */
   dismiss = () => {
     this.noteAll();
     if (this.talk) {
@@ -414,8 +419,14 @@ export class Guide {
     this.asking = false;
     clearTimeout(this.hideTimer);
     clearTimeout(this.pressTimer);
-    this.set({ phase: "idle", hint: "", marks: [], others: [], voices: [], lane: 0, passing: [] });
+    this.set({ phase: "idle", hint: "", marks: [], others: [], voices: [], lane: 0, passing: this.sliding() });
   };
+
+  /** Everything off the screen at once: it is about another game, or the plugin stops. */
+  private clear() {
+    this.dismiss();
+    this.set({ passing: [] });
+  }
 
   /** From the quick access menu: get the menu off the screen first. */
   askFromMenu = async (question = "") => {
@@ -440,12 +451,12 @@ export class Guide {
     const run = ++this.run;
     this.question = question === VOICE ? "" : FOLLOW_UPS[question] ?? question;
     this.unnoted = [];
-    // Words still sliding by go on after the screenshot, and the new ones take a free lane.
-    const sliding = auto || again ? [] : this.sliding();
-    const passing = auto ? [] : sliding.length ? sliding : this.state.passing;
-    const taken = passing.map((p) => p.lane);
-    const lane = Math.min(...taken) >= (this.state.settings?.both ? 2 : 1) ? 0 : Math.max(...taken) + 1;
-    // Our own drawing must be gone before the screenshot is taken.
+    // Words still sliding by go on undisturbed, and the new ones take a free lane. The coach is told to overlook them.
+    const passing = this.sliding();
+    const taken = (lane: number) => passing.some((p) => p.lane === lane);
+    let lane = 0;
+    while (taken(lane) || (this.state.settings?.both && taken(lane + 1))) lane++;
+    // The rest of our drawing must be gone before the screenshot is taken.
     const wasVisible = this.state.phase !== "idle";
     const words = this.state.settings?.captions !== false || !!question.trim() || (this.state.settings?.depth ?? "answer") !== "answer";
     this.set({ phase: "capturing", run, hintRead: false, words, hint: "", marks: [], others: [], voices: [], lane, passing, lastVoices: [] });
@@ -457,7 +468,7 @@ export class Guide {
       const [language, title] = await Promise.all([steamLanguage(), this.noteTitle()]);
       if (!this.current(run)) return;
       this.screen = "same" as Screen; // changes while we wait
-      this.pending = { run, answer: analyze(this.state.game.name, question, auto, run, language, title) };
+      this.pending = { run, answer: analyze(this.state.game.name, question, auto, run, language, title, this.inkAreas()) };
       this.watchScreen(run, !again).catch(console.error);
       answer = await this.pending.answer;
     } catch (e) {
@@ -505,7 +516,7 @@ export class Guide {
       this.screen = now.changed ? "moving" : "same";
       if (now.changed && now.settled && mayCancel) {
         this.screen = "replaced";
-        this.set({ hint: "", marks: [], voices: [] });
+        this.set({ hint: "", marks: [], voices: [], passing: this.sliding() });
         await cancel(run);
         return;
       }
@@ -538,7 +549,9 @@ export class Guide {
 
   show(phase: "showing" | "error", hint: string, marks: Mark[], seconds?: number, duration = KEEP_SECONDS, lang = "") {
     clearTimeout(this.hideTimer);
-    this.set({ phase, lang, hint, marks, seconds });
+    // What went wrong takes the place of the coach's words, which may still be on their way.
+    const passing = phase === "error" ? this.sliding([], []) : this.state.passing;
+    this.set({ phase, lang, hint, marks, seconds, passing });
     this.hideTimer = setTimeout(phase === "error" ? this.endError : this.dismiss, duration * 1000);
   }
 
@@ -555,11 +568,11 @@ export class Guide {
   };
 
   demo = () => {
-    this.dismiss();
+    this.clear();
     Navigation.CloseSideMenus();
     const { marks = true, captions = true, pinned = false } = this.state.settings ?? {};
     this.set({ run: ++this.run, hintRead: !captions, words: captions, others: [], voices: [] });
-    this.show("showing", `这是测试图层：弹幕${pinned ? "会停在这里" : "滑过一次就消失"}${marks ? "，圈注会留在画面上" : ""}，按一下快捷键关闭`, !marks ? [] : [
+    this.show("showing", `这是测试图层：弹幕${pinned ? "会停在这里" : "滑过一次就消失"}${marks ? "，圈注会留在画面上" : ""}${pinned ? "，按一下快捷键关闭" : marks ? "，按一下快捷键清掉圈注" : ""}`, !marks ? [] : [
       { type: "circle", label: "圆圈", x1: 0.12, y1: 0.35, x2: 0.27, y2: 0.6 },
       { type: "box", label: "方框", x1: 0.42, y1: 0.38, x2: 0.6, y2: 0.58 },
     ]);

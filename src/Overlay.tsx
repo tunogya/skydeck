@@ -144,15 +144,14 @@ const captionStyle = (lang: string, colors: Lane): CSSProperties => ({
   lineHeight: "36px", WebkitTextStroke: `3px ${colors.edge}d9`, paintOrder: "stroke fill",
 });
 
-interface CaptionProps { run: number; hidden?: boolean; text: string; lang: string; lane: number; colors: Lane; sign?: CoachId; onRead: () => void }
+interface CaptionProps { run: number; text: string; lang: string; lane: number; colors: Lane; sign?: CoachId; onRead: () => void }
 
 /** The hint slides by once, right to left, or the other way for a script that runs that way. Words still being written join at the end.
  * With several AIs each has a lane of its own, and its sign in front of the words. It crosses the whole picture, so besides a fitting colour it has an edge. */
 const Caption: FC<CaptionProps> = (
-  { text, lang, lane: number, colors, sign, hidden, onRead }) => {
+  { text, lang, lane: number, colors, sign, onRead }) => {
   const rtl = isRightToLeft(lang);
   const words = useRef<HTMLDivElement>(null);
-  const sliding = useRef<Animation | null>(null);
   const read = useRef(onRead); // another one once the next question is asked
   read.current = onRead;
   useEffect(() => {
@@ -163,18 +162,15 @@ const Caption: FC<CaptionProps> = (
     const speed = lane.clientWidth / 7; // pixels per second
     const slide = el.animate(
       [{ transform: "translateX(0)" }, { transform: `translateX(${rtl ? far : -far}px)` }], { duration: far / speed * 1000 });
-    sliding.current = slide;
     const timer = setInterval(() => {
       const [now, all] = [el.getBoundingClientRect(), lane.getBoundingClientRect()];
       if (rtl ? now.left > all.right : now.right < all.left) read.current();
     }, 250);
     return () => { slide.cancel(); clearInterval(timer); };
   }, [rtl]);
-  // Out of sight for the screenshot, and then on from the same place.
-  useEffect(() => { hidden ? sliding.current?.pause() : sliding.current?.play(); }, [hidden]);
   return (
     // The whole lane counts as ours: the words move while a screenshot is being taken.
-    <div className={INK} style={{ position: "absolute", left: 0, right: 0, top: `${14 + 6 * number}%`, height: 36, visibility: hidden ? "hidden" : "visible" }}>
+    <div className={INK} style={{ position: "absolute", left: 0, right: 0, top: `${14 + 6 * number}%`, height: 36 }}>
       <div ref={words} lang={lang || "zh-CN"} dir={rtl ? "rtl" : "ltr"} style={{
         position: "absolute", [rtl ? "right" : "left"]: "100%", whiteSpace: "nowrap", ...captionStyle(lang, colors),
       }}>
@@ -296,7 +292,7 @@ export const Overlay: FC = () => {
   const pinned = !!settings?.pinned;
   const inLane = (lane: number) => colors.lanes[Math.min(lane, colors.lanes.length - 1)];
   // The earlier ones stay first, so that they slide on undisturbed.
-  const captions: CaptionProps[] = passing.map((p) => ({ ...p, colors: inLane(p.lane), hidden: phase === "capturing", onRead: () => guide.onPassed(p.run, p.lane) }));
+  const captions: CaptionProps[] = passing.map((p) => ({ ...p, colors: inLane(p.lane), onRead: () => guide.onPassed(p.run, p.lane) }));
   const sign = (id: CoachId) => others.length ? id : undefined;
   if (words && hint && (pinned || !hintRead) && (phase === "listening" || phase === "thinking" || phase === "showing"))
     captions.push({ run, text: hint, lang, lane: first, colors: inLane(first), sign: sign(coach), onRead: guide.onHintRead });
@@ -309,7 +305,7 @@ export const Overlay: FC = () => {
   // any. One faint blinking pixel does.
   const tick = looking || phase === "capturing";
   if (!atRest && !busy && !passing.length) return tick ? <Tick /> : null;
-  // The screenshot for the coach is taken while "capturing": only the crab or logo may be seen on it.
+  // The screenshot for the coach is taken while "capturing": only the crab or logo and earlier captions may be on it.
   return (
     <div id="skydeck-overlay" ref={attach} style={{ position: "fixed", inset: 0, zIndex: 7002, pointerEvents: "none" }}>
       <KeepComposited />

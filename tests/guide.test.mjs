@@ -17,7 +17,7 @@ function setup(t, overrides = {}) {
   const requests = [], cancelled = [], events = {}, noted = [], talked = [];
   const rpc = {
     get_settings: async () => ({ captions: true }),
-    analyze: (game, question, auto, run, language, title) => new Promise(resolve => requests.push({ game, question, auto, run, title, resolve })),
+    analyze: (game, question, auto, run, language, title, covered) => new Promise(resolve => requests.push({ game, question, auto, run, title, covered, resolve })),
     cancel: async run => cancelled.push(run),
     warm_up: async () => {},
     stop_worker: async () => {},
@@ -326,9 +326,9 @@ test("one press asks or ends, two quick ones ask why", async t => {
   await press(1000, 200); // nothing to ask about yet: the second belongs to the first
   assert.equal(requests.length, 1);
   assert.equal(cancelled.length, 0);
-  requests[0].resolve({ hint: "defend" });
+  requests[0].resolve({ hint: "defend", marks: [{}] });
   await nextTurn();
-  await press(1000); // ends
+  await press(1000); // clears the marks
   assert.equal(guide.state.phase, "idle");
   await press(1000); // may still become two
   assert.equal(requests.length, 1);
@@ -346,7 +346,7 @@ test("one press asks or ends, two quick ones ask why", async t => {
   t.mock.timers.tick(1000);
   await nextTurn();
   assert.deepEqual([requests.length, requests[2]?.question], [3, "/why"]);
-  requests[2].resolve({ hint: "it hits hard" });
+  requests[2].resolve({ hint: "it hits hard", marks: [{}] });
   await nextTurn();
   await press(1000);
   await press(11 * 60_000); // too long ago to ask on, so there is no need to wait
@@ -545,18 +545,62 @@ test("a caption still sliding goes on during the next question, and the new one 
     requests[n].resolve({ hint, marks: [] });
     await nextTurn();
   };
+  guide.inkAreas = () => [[0, .14, 1, .19]];
   await say(0, "one");
+  assert.deepEqual(requests[0].covered, [[0, .14, 1, .19]]); // the caption may be on the screenshot
   assert.deepEqual(lanes(), [0, []]);
   await say(1, "two");
   assert.deepEqual(lanes(), [1, [["one", 0]]]);
   await say(2, "three");
-  assert.deepEqual(lanes(), [0, [["two", 1]]]); // only the last one is kept
-  guide.onHintRead();
-  assert.equal(guide.state.phase, "showing"); // "two" is still on its way
+  assert.deepEqual(lanes(), [2, [["one", 0], ["two", 1]]]);
   const [{ run, lane }] = guide.state.passing;
   guide.onPassed(run, lane);
-  assert.equal(guide.state.phase, "idle");
+  guide.onHintRead();
+  assert.deepEqual([guide.state.phase, ...lanes()], ["idle", 0, [["two", 1]]]);
   await say(3, "four");
-  events.button();
-  assert.deepEqual([guide.state.phase, guide.state.passing.length], ["idle", 0]);
+  assert.deepEqual(lanes(), [0, [["two", 1]]]);
+});
+
+test("no press takes a caption away, and with nothing but captions on the screen it asks", async t => {
+  const { guide, router, requests, events } = setup(t);
+  const passing = () => [...guide.state.passing].map(p => p.text);
+  const press = async () => { t.mock.timers.tick(1000); events.button(); await nextTurn(); };
+  await press();
+  requests[0].resolve({ hint: "one", marks: [{ step: 1 }] });
+  await nextTurn();
+  await press(); // the marks go
+  assert.deepEqual([guide.state.phase, guide.state.marks.length, ...passing()], ["idle", 0, "one"]);
+  await press(); // asks, once it is clear that no second press follows
+  t.mock.timers.tick(400);
+  await nextTurn();
+  assert.equal(requests.length, 2);
+  events.captured(false, {}, [], requests[1].run);
+  events.partial(requests[1].run, "", "two", []);
+  await press(); // cancelled
+  assert.deepEqual([guide.state.phase, ...passing()], ["idle", "one", "two"]);
+  requests[1].resolve({ cancelled: true });
+  await nextTurn();
+  await press();
+  t.mock.timers.tick(400);
+  await nextTurn();
+  events.captured(false, {}, [], requests[2].run);
+  events.partial(requests[2].run, "", "three", []);
+  requests[2].resolve({ error: "failed" });
+  await nextTurn();
+  assert.deepEqual([guide.state.phase, guide.state.hint, ...passing()], ["error", "failed", "one", "two", "three"]);
+  t.mock.timers.tick(6000);
+  await press();
+  t.mock.timers.tick(400);
+  await nextTurn();
+  requests[3].resolve({ hint: "four", marks: [] });
+  await nextTurn();
+  assert.equal(guide.state.phase, "showing");
+  await press(); // only words: no need to close anything first
+  t.mock.timers.tick(400);
+  await nextTurn();
+  assert.equal(requests.length, 5);
+  assert.deepEqual(passing(), ["one", "two", "three", "four"]);
+  router.MainRunningApp = { appid: 2, display_name: "Other" };
+  t.mock.timers.tick(1000);
+  assert.deepEqual(passing(), []); // not about this game
 });

@@ -210,7 +210,7 @@ class Unit(unittest.TestCase):
             main.time.monotonic = lambda: clock
             try:
                 p.asked_thumb = p.prev_thumb = b
-                p.seen.extend([[clock, a], [clock, b]])
+                p.seen.extend([[clock, a, []], [clock, b, []]])
                 self.assertEqual([await look(a), await look(a)], [(True, False, False), (True, True, True)])
                 await look(next_turn)
                 self.assertEqual(await look(next_turn), (True, True, False))  # much like a, but not the same
