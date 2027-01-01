@@ -31,6 +31,46 @@ for line in sys.stdin:
     out(type="result", subtype="success", result=answer)
 """
 
+FAKE_CODEX = r"""
+import json, os, sys
+assert sys.argv[1:] == ["app-server"]
+def out(**k): print(json.dumps(k), flush=True)
+mode = open(os.path.join(os.path.dirname(sys.argv[0]), "mode")).read()
+threads, turns = 0, 0
+def done(status, error=None): out(method="turn/completed", params={"turn": {"id": f"u{turns}", "status": status, "error": error}})
+for line in sys.stdin:
+    m = json.loads(line); p = m.get("params", {})
+    def reply(**k): out(id=m["id"], result=k)
+    if m["method"] == "initialize": reply()
+    elif m["method"] == "account/read": reply(account=None if mode == "out" else {"type": "chatgpt"}, requiresOpenaiAuth=True)
+    elif m["method"] == "model/list": reply(data=[{"model": "see", "displayName": "See", "inputModalities": ["text", "image"]}, {"model": "blind", "inputModalities": ["text"]}])
+    elif m["method"] == "thread/start":
+        assert p["ephemeral"] and p["environments"] == [] and p["isolatedDynamicTools"] and "crab" not in p["developerInstructions"]
+        threads += 1; reply(thread={"id": f"t{threads}"}, **({} if mode == "old" else {"isolatedDynamicTools": True}))
+    elif m["method"] == "thread/unsubscribe": assert p["threadId"] == f"t{threads}"; reply()
+    elif m["method"] == "turn/start":
+        assert p["threadId"] == f"t{threads}" and p["input"][0]["url"].startswith("data:image/jpeg;base64,")
+        turns += 1; text = p["input"][1]["text"]; reply(turn={"id": f"u{turns}"})
+        if "asks: slow" in text: continue
+        if "asks: fail" in text: done("failed", {"message": "no", "codexErrorInfo": "usageLimitExceeded"}); continue
+        out(id=900, method="item/commandExecution/requestApproval", params={})
+        assert "error" in json.loads(sys.stdin.readline())
+        answer = json.dumps({"hint": f"thread {threads} {p.get('effort')} notes " + ("yes" if "N1" in text else "no"), "marks": [], "notes": "N1"})
+        for part in (answer[:18], answer[18:]): out(method="item/agentMessage/delta", params={"itemId": "a", "delta": part})
+        out(method="item/completed", params={"item": {"type": "agentMessage", "id": "a", "text": answer}})
+        done("completed")
+    elif m["method"] == "turn/interrupt": assert p["turnId"] == f"u{turns}"; reply(); done("interrupted")
+"""
+
+def fake_home(**programs):
+    home = tempfile.mkdtemp()
+    os.makedirs(home + "/.local/bin")
+    for name, code in programs.items():
+        with open(f"{home}/.local/bin/{name}", "w") as f:
+            f.write(f"#!{sys.executable}\n" + code)
+        os.chmod(f"{home}/.local/bin/{name}", 0o755)
+    return home
+
 class Unit(unittest.TestCase):
     def test_parse(self):
         r = main.parse_answer('```json\n{"hint":"走左边","marks":[{"type":"circle","label":"门","x1":640,"y1":400,"x2":320,"y2":2000},'
@@ -88,7 +128,7 @@ class Unit(unittest.TestCase):
                 if name != "edge":
                     self.assertGreaterEqual(contrast(color, rgb), main.READABLE, (name, color, rgb))
         dark = main.pick_colors(plain(0, 0, 0), "top-center")
-        self.assertEqual(dark, {"crab": "#d97757", "error": "#ff6b6b", "hint": "#ffffff", "edge": "#1c0f0a"})
+        self.assertEqual(dark, {"crab": "#d97757", "logo": "#ffffff", "error": "#ff6b6b", "hint": "#ffffff", "edge": "#1c0f0a"})
         self.assertEqual(main.pick_colors(plain(255, 255, 255), "top-center")["hint"], "#1c0f0a")
         half = bytes(3 * main.THUMB_W * 20) + b"\xff" * (3 * main.THUMB_W * 20)  # dark above, bright below
         self.assertNotEqual(main.pick_colors(half, "top-left")["error"], main.pick_colors(half, "bottom-left")["error"])
@@ -128,12 +168,7 @@ class Unit(unittest.TestCase):
 
     def test_conversation(self):
         """Against a fake Claude: streaming, notes, no old screenshots, cancelling."""
-        home = tempfile.mkdtemp()
-        os.makedirs(home + "/.local/bin")
-        exe = home + "/.local/bin/claude"
-        with open(exe, "w") as f:
-            f.write(f"#!{sys.executable}\n" + FAKE_CLAUDE)
-        os.chmod(exe, 0o755)
+        home = fake_home(claude=FAKE_CLAUDE)
 
         async def fake_capture():
             return b"jpeg", 100, 100, bytes(3 * main.THUMB_W * main.THUMB_H)
@@ -166,6 +201,69 @@ class Unit(unittest.TestCase):
                 await p._unload()
         asyncio.run(go())
 
+    def test_codex(self):
+        """Against a fake Codex: finding it, streaming, a fresh thread each time, cancelling, its errors."""
+        home = fake_home(codex=FAKE_CODEX)
+        def mode(text):
+            with open(home + "/.local/bin/mode", "w") as f:
+                f.write(text)
+
+        async def fake_capture():
+            return b"jpeg", 100, 100, bytes(3 * main.THUMB_W * main.THUMB_H)
+
+        async def go():
+            p = main.Plugin(); await p._main()
+            p.settings, p.notes = {**main.DEFAULTS, "coach": "codex"}, {}
+            real, main.capture = main.capture, fake_capture
+            main.decky.DECKY_USER_HOME, old_home = home, main.decky.DECKY_USER_HOME
+            try:
+                mode("out")
+                states = {c["id"]: c["state"] for c in await p.get_coaches()}
+                self.assertEqual(states["codex"], "signed_out")
+                self.assertIn("codex login", (await p.warm_up("G"))["error"])
+                mode("old")
+                self.assertIn("版本太旧", (await p.analyze("G"))["error"])
+                mode("ok")
+                codex = (await p.get_coaches())[1]
+                self.assertEqual((codex["state"], codex["models"]), ("ready", [{"id": "see", "name": "See"}]))
+                self.assertEqual((await p.analyze("G", "", False, 11))["hint"], "thread 1 low notes no")
+                pid = p.worker.proc.pid
+                self.assertIn(("partial", 11, "thread 1", []), events)
+                self.assertEqual((await p.analyze("G", "", False, 12))["hint"], "thread 2 low notes yes")
+                slow = asyncio.create_task(p.analyze("G", "slow", False, 13))
+                await asyncio.sleep(.3)
+                await p.cancel(13)
+                self.assertEqual(await asyncio.wait_for(slow, 3), {"cancelled": True})
+                self.assertEqual((await p.analyze("G", "", False, 14))["hint"], "thread 4 low notes yes")
+                self.assertEqual(p.worker.proc.pid, pid)
+                self.assertIn("用量已用完", (await p.analyze("G", "fail"))["error"])
+                await p.warm_up("G")
+                worker = p.worker
+                await p.set_setting("coach", "claude")
+                self.assertFalse(worker.alive())
+                await p.clear_notes("G")
+            finally:
+                main.capture, main.decky.DECKY_USER_HOME = real, old_home
+                await p._unload()
+        asyncio.run(go())
+
+    def test_find_claude(self):
+        async def state(**programs):
+            main.decky.DECKY_USER_HOME, old_home = fake_home(**programs), main.decky.DECKY_USER_HOME
+            try:
+                return (await main.find_claude())["state"]
+            finally:
+                main.decky.DECKY_USER_HOME = old_home
+        async def go():
+            return [await state(claude=code) for code in (
+                "print('{\"loggedIn\": true}')", "print('{\"loggedIn\": false}'); exit(1)", "print('what?'); exit(1)")]
+        self.assertEqual(asyncio.run(go()), ["ready", "signed_out", "ready"])
+
+    def test_codex_problem(self):
+        self.assertIn("codex login", main.codex_problem({"message": "x", "codexErrorInfo": {"httpConnectionFailed": {"httpStatusCode": 401}}}))
+        self.assertIn("换一个", main.codex_problem({"message": "The model x is not supported", "codexErrorInfo": "badRequest"}))
+        self.assertIn("boom", main.codex_problem({"message": "boom", "codexErrorInfo": None}))
+
     def test_buttons(self):
         r = bytearray(64); r[10] = 1
         self.assertTrue(main.Buttons.pressed(r, "R5")); self.assertFalse(main.Buttons.pressed(r, "L5"))
@@ -188,13 +286,13 @@ class Unit(unittest.TestCase):
     def test_settings(self):
         async def go():
             p = main.Plugin(); p.settings = dict(main.DEFAULTS)
-            await p.set_setting("model", "evil"); await p.set_setting("effort", "evil"); await p.set_setting("x", 1); await p.set_setting("interval", 20)
+            await p.set_setting("model", "evil"); await p.set_setting("effort", "evil"); await p.set_setting("x", 1); await p.set_setting("coach", "evil"); await p.set_setting("interval", 20)
             return p._load()
         got = asyncio.run(go())
-        self.assertEqual((got["interval"], got["model"], got["effort"], "x" in got), (20, main.MODELS[0], "low", False))
+        self.assertEqual((got["interval"], got["model"], got["effort"], got["coach"], "x" in got), (20, main.MODELS[0], "low", "claude", False))
 
 
-@unittest.skipUnless(os.environ.get("LIVE"), "set LIVE=1 to ask the real Claude (uses your plan)")
+@unittest.skipUnless(os.environ.get("LIVE"), "set LIVE=1 to ask the real Claude, LIVE=codex for Codex (uses your plan)")
 class Live(unittest.TestCase):
     """A drawn picture instead of the screen: a red door at (900,200)-(1100,600)."""
 
@@ -207,6 +305,7 @@ class Live(unittest.TestCase):
 
         async def go():
             p = main.Plugin(); await p._main()
+            p.settings = {**main.DEFAULTS, "coach": "codex" if os.environ["LIVE"] == "codex" else "claude"}
             real, main.capture = main.capture, fake_capture
             try:
                 self.assertEqual(await p.warm_up("Test"), {})

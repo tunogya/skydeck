@@ -10,8 +10,17 @@ export interface Mark {
   step?: number; // order to do things in
   color?: string; // fits the picture around it
 }
+export type CoachId = "claude" | "codex";
+/** An AI program that Skydeck can use, as found on this Deck. */
+export interface Coach {
+  id: CoachId; name: string;
+  state: "ready" | "missing" | "signed_out" | "broken";
+  problem?: string; models?: { id: string; name: string }[];
+}
 export interface Settings {
-  model: string;
+  coach: CoachId; // who looks at the game and answers; one at a time
+  model: string; // of Claude
+  codex_model: string; // empty: Codex's own default
   effort: string;
   hotkey: string;
   crab: string; // where it lives, such as "top-center"
@@ -24,7 +33,7 @@ interface Answer {
   error?: string; busy?: boolean; cancelled?: boolean;
 }
 /** Chosen by the backend to stand out from what is behind the words on the last screenshot. */
-export interface Colors { crab: string; error: string; hint: string; edge: string }
+export interface Colors { crab: string; logo: string; error: string; hint: string; edge: string }
 type Screen = "same" | "moving" | "replaced";
 interface Look { changed?: boolean; settled?: boolean; error?: string }
 /** x1, y1, x2, y2 as fractions of the screen */
@@ -48,6 +57,7 @@ const setSetting = callable<[key: string, value: unknown], Settings>("set_settin
 const analyze = callable<[game: string, question: string, auto: boolean, run: number], Answer>("analyze");
 const look = callable<[covered: Area[]], Look>("look");
 const cancel = callable<[run: number], void>("cancel");
+export const getCoaches = callable<[], Coach[]>("get_coaches");
 export const getNotes = callable<[game: string], string>("get_notes");
 export const clearNotes = callable<[game: string], string>("clear_notes");
 const warmUp = callable<[game: string], Answer>("warm_up");
@@ -61,7 +71,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export class Guide {
   state: State = { phase: "idle", hint: "", lastHint: "", hintRead: false, run: 0, marks: [], auto: false, looking: false,
-    colors: { crab: "#d97757", error: "#ff6b6b", hint: "#ffffff", edge: "#1c0f0a" } };
+    colors: { crab: "#d97757", logo: "#ffffff", error: "#ff6b6b", hint: "#ffffff", edge: "#1c0f0a" } };
   private listeners = new Set<() => void>();
   private hideTimer?: ReturnType<typeof setTimeout>;
   private autoTimer?: ReturnType<typeof setTimeout>;
@@ -176,7 +186,7 @@ export class Guide {
     if (this.state.hintRead) this.onHintRead(); // it was a short one
   };
 
-  /** While Claude is thinking, notice that the question is out of date. */
+  /** While the coach is thinking, notice that the question is out of date. */
   private async watchScreen(run: number, mayCancel: boolean) {
     const current = () => this.asking && run === this.run;
     while (current()) {
@@ -239,7 +249,7 @@ export class Guide {
     ]);
   };
 
-  // Auto mode is never saved: it uses up the Claude plan, so it starts off every time.
+  // Auto mode is never saved: it uses up the plan, so it starts off every time.
   setAuto = (auto: boolean) => {
     clearTimeout(this.autoTimer);
     this.set({ auto });

@@ -1,6 +1,6 @@
 import * as DeckyUI from "@decky/ui";
 import { FC, useEffect, useRef, useState } from "react";
-import { Area, currentGame, guide, Mark, useGuide } from "./guide";
+import { Area, CoachId, currentGame, guide, Mark, useGuide } from "./guide";
 
 // Steam's own hook that keeps its UI layer composited over the running game.
 // "Notification" is the level toasts use: visible, but the game keeps the input.
@@ -48,7 +48,7 @@ const inkAreas = (root: HTMLElement | null): Area[] => {
   });
 };
 
-// While Claude thinks: a busy crab and words from nowhere, straight on the picture.
+// While the coach thinks: a busy crab (or the logo) and words from nowhere, straight on the picture.
 const WORDS = [
   "Blorptating", "Quibblifying", "Zorbulating", "Snorfluxing", "Glimmerfuzzing", "Wobbulating",
   "Fnordling", "Skronkifying", "Plinkerating", "Vexulating", "Gribbleweaving", "Thrumbling",
@@ -94,6 +94,17 @@ const Crab: FC<{ color: string; mood: Mood }> = ({ color, mood }) => {
     </svg>
   );
 };
+
+// The Codex logo, whole and unchanged, so it stands still; the words next to it show that Codex is working.
+// Path from @lobehub/icons-static-svg (MIT).
+const CODEX_LOGO = "M8.086.457a6.105 6.105 0 013.046-.415c1.333.153 2.521.72 3.564 1.7a.117.117 0 00.107.029c1.408-.346 2.762-.224 4.061.366l.063.03.154.076c1.357.703 2.33 1.77 2.918 3.198.278.679.418 1.388.421 2.126a5.655 5.655 0 01-.18 1.631.167.167 0 00.04.155 5.982 5.982 0 011.578 2.891c.385 1.901-.01 3.615-1.183 5.14l-.182.22a6.063 6.063 0 01-2.934 1.851.162.162 0 00-.108.102c-.255.736-.511 1.364-.987 1.992-1.199 1.582-2.962 2.462-4.948 2.451-1.583-.008-2.986-.587-4.21-1.736a.145.145 0 00-.14-.032c-.518.167-1.04.191-1.604.185a5.924 5.924 0 01-2.595-.622 6.058 6.058 0 01-2.146-1.781c-.203-.269-.404-.522-.551-.821a7.74 7.74 0 01-.495-1.283 6.11 6.11 0 01-.017-3.064.166.166 0 00.008-.074.115.115 0 00-.037-.064 5.958 5.958 0 01-1.38-2.202 5.196 5.196 0 01-.333-1.589 6.915 6.915 0 01.188-2.132c.45-1.484 1.309-2.648 2.577-3.493.282-.188.55-.334.802-.438.286-.12.573-.22.861-.304a.129.129 0 00.087-.087A6.016 6.016 0 015.635 2.31C6.315 1.464 7.132.846 8.086.457zm-.804 7.85a.848.848 0 00-1.473.842l1.694 2.965-1.688 2.848a.849.849 0 001.46.864l1.94-3.272a.849.849 0 00.007-.854l-1.94-3.393zm5.446 6.24a.849.849 0 000 1.695h4.848a.849.849 0 000-1.696h-4.848z";
+
+const CodexLogo: FC<{ color: string; mood: Mood }> = ({ color, mood }) => (
+  <svg width="36" height="36" viewBox="0 0 24 24"
+    style={{ flexShrink: 0, opacity: mood === "resting" ? 0.4 : 0.7, transition: "opacity .3s" }}>
+    <path fill={color} fillRule="evenodd" clipRule="evenodd" d={CODEX_LOGO} />
+  </svg>
+);
 
 // A made-up word pops out letter by letter, stays a moment, and makes way for the next one.
 const LETTER_MS = 90;
@@ -151,9 +162,10 @@ const Caption: FC<{ text: string; color: string; edge: string }> = ({ text, colo
 
 type Mood = "resting" | "thinking" | "failed";
 
-/** The crab has one fixed place at the edge of the screen. What it has to say stands next to it,
- * or below it at the top centre, so that the crab itself never moves. */
-const Mascot: FC<{ place: string; mood: Mood; color: string; text: string }> = ({ place, mood, color, text }) => {
+/** The crab, or the logo of Codex, has one fixed place at the edge of the screen. What it has to say stands
+ * next to it, or below it at the top centre, so that it never moves itself. */
+const Mascot: FC<{ coach: CoachId; place: string; mood: Mood; color: string; logo: string; text: string }> = (
+  { coach, place, mood, color, logo, text }) => {
   const right = place.endsWith("right");
   const centre = place === "top-center";
   const horizontal = centre ? { left: "50%", transform: "translateX(-50%)", width: "max-content" }
@@ -166,7 +178,7 @@ const Mascot: FC<{ place: string; mood: Mood; color: string; text: string }> = (
       display: "flex", flexDirection: centre ? "column" : right ? "row-reverse" : "row", alignItems: "center", gap: centre ? 2 : 10, maxWidth: "76%",
       color, fontSize: 22, fontWeight: 600, lineHeight: "30px",
     }}>
-      <Crab color={color} mood={mood} />
+      {coach === "codex" ? <CodexLogo color={logo} mood={mood} /> : <Crab color={color} mood={mood} />}
       {mood === "thinking" ? <Mutter /> : text && <div>{text}</div>}
     </div>
   );
@@ -223,18 +235,21 @@ export const Overlay: FC = () => {
   const atRest = inGame && !!settings?.crab_idle;
   const busy = phase === "thinking" || phase === "showing" || phase === "error";
   const mood: Mood = phase === "thinking" ? phase : phase === "error" ? "failed" : "resting";
+  const coach = settings?.coach ?? "claude";
+  const own = coach === "codex" ? colors.logo : colors.crab;
   const caption = hint && !hintRead && (phase === "thinking" || phase === "showing");
   // gamescope only takes a screenshot when a new frame arrives, and a still menu never sends
   // any. One faint blinking pixel does.
   const tick = looking || phase === "capturing";
   if (!atRest && !busy) return tick ? <Tick /> : null;
-  // The screenshot for Claude is taken while "capturing": only the crab may be on it.
+  // The screenshot for the coach is taken while "capturing": only the crab or logo may be on it.
   return (
     <div id="skydeck-overlay" ref={root} style={{ position: "fixed", inset: 0, zIndex: 7002, pointerEvents: "none" }}>
       <KeepComposited />
       {tick && <Tick />}
       {marks.map((mark, i) => <Shape key={i} mark={mark} />)}
-      <Mascot place={settings?.crab ?? "top-center"} mood={mood} color={phase === "error" ? colors.error : colors.crab}
+      <Mascot coach={coach} place={settings?.crab ?? "top-center"} mood={mood} logo={colors.logo}
+        color={phase === "error" ? colors.error : own}
         text={phase === "error" ? hint : ""} />
       {caption && <Caption key={run} text={hint} color={colors.hint} edge={colors.edge} />}
     </div>

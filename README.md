@@ -2,21 +2,22 @@
 
 **简体中文** | [English](README.en.md)
 
-让 Claude 看一眼你的 Steam Deck 游戏画面，把下一步该做什么直接画在游戏上。
+让 Claude 或 Codex 看一眼你的 Steam Deck 游戏画面，把下一步该做什么直接画在游戏上。
 
 Skydeck 是一个 [Decky Loader](https://decky.xyz) 插件。它不针对某个游戏，看得见的画面就能分析：回合制战斗、解谜、找路、看不懂的菜单都可以。
 
 ![概念图：杀戮尖塔 2 的战斗画面，Claude 用 1、2 圈出出牌顺序，Claude、Codex、Grok 各发一条弹幕](docs/concept.jpg)
 
-> **这是概念图，不是实际截图。** 目前插件只支持 Claude，圈注、编号和小螃蟹是现有功能的样子。Codex 和 Grok 的弹幕只是设想，尚未实现，图中文字均为示例。
+> **这是概念图，不是实际截图。** 插件里同一时间只有一位主教练：Claude 或 Codex。圈注、编号和小螃蟹是现有功能的样子。多个 AI 同时发弹幕和 Grok 只是设想，尚未实现，图中文字均为示例。
 
 ## 能做什么
 
-- **看画面给建议**：长按 R5，Claude 分析当前画面。建议像弹幕一样滑过一次，圈注和 1、2、3 的顺序编号留在画面上，短按 R5 关闭，最多保留两分钟；没有编号的圈注在画面换掉后会自动消失。
-- **打字提问**：想问具体的问题，在快捷菜单里输入，Claude 会结合画面回答。
+- **选主教练**：自动检测这台 Deck 上装好并登录的 Claude Code 和 Codex，在设置里切换，默认 Claude。
+- **看画面给建议**：长按 R5，主教练分析当前画面。建议像弹幕一样滑过一次，圈注和 1、2、3 的顺序编号留在画面上，短按 R5 关闭，最多保留两分钟；没有编号的圈注在画面换掉后会自动消失。
+- **打字提问**：想问具体的问题，在快捷菜单里输入，主教练会结合画面回答。
 - **自动指导**：画面变化并停稳后自动分析，适合回合制游戏。默认关闭。
-- **游戏笔记**：Claude 记下牌组、装备、任务等要点，下次分析时参考。可以随时查看和清空。
-- **小螃蟹**：半透明地待在屏幕顶部。走路是在思考，变红是出错了。
+- **游戏笔记**：主教练记下牌组、装备、任务等要点，下次分析时参考。可以随时查看和清空。
+- **小螃蟹**：半透明地待在屏幕顶部。走路是在思考，变红是出错了。主教练是 Codex 时，换成 Codex 的图标。
 - **颜色自动适应**：文字和圈注的颜色按背后的游戏画面自动选，不用手动调。
 
 插件只看画面，不读写游戏进程，也不替你操作。
@@ -25,7 +26,7 @@ Skydeck 是一个 [Decky Loader](https://decky.xyz) 插件。它不针对某个�
 
 - Steam Deck，游戏模式
 - [Decky Loader](https://github.com/SteamDeckHomebrew/decky-loader) 4.x
-- 装好并登录的 [Claude Code](https://code.claude.com/docs)，位于 `~/.local/bin/claude`。每次分析都消耗这个账号的用量
+- 至少装好并登录一个：[Claude Code](https://code.claude.com/docs)，或 [Codex CLI](https://learn.chatgpt.com/docs/codex/cli)（在 0.180.0 上开发，太旧的版本会提示更新）。每次分析都消耗所选账号的用量
 
 界面和提示目前只有简体中文。
 
@@ -50,17 +51,18 @@ Skydeck 是一个 [Decky Loader](https://decky.xyz) 插件。它不针对某个�
 
 游戏也会收到 R5 的按键，有冲突就在设置里换成 L4、L5 或 R4。
 
-设置里还可以换模型、思考强度、自动指导间隔和小螃蟹的位置。要算数或规划时，把思考强度调到“仔细”，会更准，也更慢。
+设置里还可以换主教练、模型、思考强度、自动指导间隔和小螃蟹的位置。要算数或规划时，把思考强度调到“仔细”，会更准，也更慢。
 
 ## 隐私和用量
 
-- 每次分析会把**一张屏幕截图**、你的问题、这个游戏的目标和笔记发给 Claude。截图里如果有聊天或昵称，也会一起发出去。
+- 每次分析会把**一张屏幕截图**、你的问题、这个游戏的目标和笔记发给当前的主教练：Claude（Anthropic）或 Codex（OpenAI）。截图里如果有聊天或昵称，也会一起发出去。
+- 主教练只能看图回答，不能执行命令或读写文件。
 - 本地截图用完即删。笔记和设置保存在 Deck 上，只有分析时才把这个游戏的笔记和目标发出去。
 - 自动指导先在本机比对画面，有变化才提问，但仍会持续消耗用量。
 
 ## 已知限制
 
-- Claude 会看错或算错，重要的选择请自己再看一眼。
+- AI 会看错或算错，重要的选择请自己再看一眼。
 - 分析要等几秒，不适合需要快速反应的动作场面。
 - 小螃蟹常驻时图层一直开着，可能略微影响帧数和耗电，可以在设置里关掉常驻。
 - 请不要在联机竞技游戏里使用。
@@ -69,11 +71,11 @@ Skydeck 是一个 [Decky Loader](https://decky.xyz) 插件。它不针对某个�
 
 ```bash
 npm ci --legacy-peer-deps
-npm test          # 单元测试；LIVE=1 npm test 会真正调用 Claude
+npm test          # 单元测试；LIVE=1 会真正调用 Claude，LIVE=codex 调用 Codex
 ./package.sh      # 构建并打包到 out/
 ```
 
-- `main.py`：截图、按键、调用 Claude
+- `main.py`：截图、按键、检测和调用 Claude 与 Codex
 - `src/guide.ts`：提问流程和状态
 - `src/Overlay.tsx`：画在游戏上的内容
 - `src/index.tsx`：快捷菜单
@@ -94,4 +96,4 @@ npm test          # 单元测试；LIVE=1 npm test 会真正调用 Claude
 
 代码使用 [BSD-3-Clause](LICENSE) 许可。
 
-Skydeck 是个人项目，与 Anthropic、Valve 及各游戏厂商无关。Claude 和小螃蟹形象归 Anthropic 所有。概念图的底图是《杀戮尖塔 2》的游戏画面，归 Mega Crit 所有。
+Skydeck 是个人项目，与 Anthropic、OpenAI、Valve 及各游戏厂商无关。Claude 和小螃蟹形象归 Anthropic 所有，Codex 及其图标归 OpenAI 所有。图标的矢量文件来自 [Lobe Icons](https://github.com/lobehub/lobe-icons)（MIT）。概念图的底图是《杀戮尖塔 2》的游戏画面，归 Mega Crit 所有。

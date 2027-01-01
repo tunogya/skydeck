@@ -2,7 +2,7 @@ import { definePlugin, routerHook } from "@decky/api";
 import { ButtonItem, DropdownItem, PanelSection, PanelSectionRow, SliderField, staticClasses, TextField, ToggleField } from "@decky/ui";
 import { FC, useEffect, useState } from "react";
 import { FaMapSigns } from "react-icons/fa";
-import { clearNotes, currentGame, getNotes, guide, useGuide } from "./guide";
+import { clearNotes, Coach, currentGame, getCoaches, getNotes, guide, useGuide } from "./guide";
 import { canDrawOverGames, Overlay } from "./Overlay";
 
 const MODELS = [
@@ -10,6 +10,11 @@ const MODELS = [
   { data: "claude-sonnet-5-6", label: "Sonnet 5.6（均衡）" },
   { data: "claude-haiku-5-5", label: "Haiku 5.5（最省）" },
 ];
+const coachStatus = ({ id, name, state, problem }: Coach) =>
+  state === "ready" ? `${name}：可以使用`
+    : state === "missing" ? `${name}：未安装`
+    : state === "signed_out" ? `${name}：未登录，请在桌面模式的终端运行 ${id === "claude" ? "claude auth login" : "codex login"}`
+    : `${name}：${problem ?? "没有正常响应"}`;
 const EFFORTS = [
   { data: "low", label: "快速" },
   { data: "medium", label: "仔细" },
@@ -31,8 +36,23 @@ const Panel: FC = () => {
   const game = currentGame();
   const [goal, setGoal] = useState<string>();
   const [notes, setNotes] = useState("");
+  const [coaches, setCoaches] = useState<Coach[]>();
+  useEffect(() => { getCoaches().then(setCoaches).catch(console.error); }, []);
   useEffect(() => { getNotes(game).then(setNotes).catch(console.error); }, [game, lastHint]);
   if (!settings) return <PanelSection title="正在加载…" />;
+
+  const codex = settings.coach === "codex";
+  const coachName = codex ? "Codex" : "Claude";
+  const mascot = codex ? "Codex 图标" : "小螃蟹";
+  // The coach in use stays on the list even when something is wrong with it.
+  const coachOptions = (coaches ?? [{ id: settings.coach, name: coachName, state: "ready" } as Coach])
+    .filter((c) => c.state === "ready" || c.id === settings.coach).map((c) => ({ data: c.id, label: c.name }));
+  const codexModels = coaches?.find((c) => c.id === "codex")?.models ?? [];
+  const codexOptions = [
+    { data: "", label: "Codex 默认" }, ...codexModels.map((m) => ({ data: m.id, label: m.name })),
+    ...(settings.codex_model && !codexModels.some((m) => m.id === settings.codex_model)
+      ? [{ data: settings.codex_model, label: settings.codex_model }] : []),
+  ];
 
   return <>
     <PanelSection title={game || "没有运行中的游戏"}>
@@ -46,7 +66,7 @@ const Panel: FC = () => {
       </PanelSectionRow>
       {lastHint && <PanelSectionRow>{lastHint}{seconds ? `（${seconds} 秒）` : ""}</PanelSectionRow>}
       <PanelSectionRow>
-        <ToggleField label="自动指导" description="画面变化并停稳后自动分析，会持续消耗 Claude 用量"
+        <ToggleField label="自动指导" description="画面变化并停稳后自动分析，会持续消耗用量"
           checked={auto} disabled={!game} onChange={guide.setAuto} />
       </PanelSectionRow>
     </PanelSection>
@@ -54,11 +74,23 @@ const Panel: FC = () => {
     {notes && <PanelSection title="游戏笔记">
       <PanelSectionRow><div style={{ fontSize: 14, lineHeight: "20px", whiteSpace: "pre-wrap" }}>{notes}</div></PanelSectionRow>
       <PanelSectionRow>
-        <ButtonItem layout="below" description="开新的一局后，Claude 记错了可以清空" onClick={() => clearNotes(game).then(setNotes)}>清空笔记</ButtonItem>
+        <ButtonItem layout="below" description="开新的一局，或者记错了，可以清空" onClick={() => clearNotes(game).then(setNotes)}>清空笔记</ButtonItem>
       </PanelSectionRow>
     </PanelSection>}
 
     <PanelSection title="设置">
+      <PanelSectionRow>
+        <DropdownItem label="主教练" rgOptions={coachOptions} selectedOption={settings.coach}
+          description={<>{coaches ? coaches.map((c) => <div key={c.id}>{coachStatus(c)}</div>) : "正在检测已安装的 AI…"}</>}
+          onChange={(o) => guide.save("coach", o.data)} />
+      </PanelSectionRow>
+      <PanelSectionRow>
+        {codex
+          ? <DropdownItem key="codex" label="模型" rgOptions={codexOptions} selectedOption={settings.codex_model}
+            onChange={(o) => guide.save("codex_model", o.data)} />
+          : <DropdownItem key="claude" label="模型" rgOptions={MODELS} selectedOption={settings.model}
+            onChange={(o) => guide.save("model", o.data)} />}
+      </PanelSectionRow>
       {game && <PanelSectionRow>
         <TextField label="我在这个游戏里的目标" value={goal ?? settings.goals[game] ?? ""}
           onChange={(e) => setGoal(e.target.value)}
@@ -69,16 +101,12 @@ const Panel: FC = () => {
           onChange={(o) => guide.save("hotkey", o.data)} />
       </PanelSectionRow>
       <PanelSectionRow>
-        <DropdownItem label="小螃蟹的位置" rgOptions={PLACES} selectedOption={settings.crab}
+        <DropdownItem label={`${mascot}的位置`} rgOptions={PLACES} selectedOption={settings.crab}
           onChange={(o) => guide.save("crab", o.data)} />
       </PanelSectionRow>
       <PanelSectionRow>
-        <ToggleField label="一直显示小螃蟹" description="关闭后只在工作时出现。常驻可能略微增加耗电"
+        <ToggleField label={`一直显示${mascot}`} description="关闭后只在工作时出现。常驻可能略微增加耗电"
           checked={settings.crab_idle} onChange={(on) => guide.save("crab_idle", on)} />
-      </PanelSectionRow>
-      <PanelSectionRow>
-        <DropdownItem label="模型" rgOptions={MODELS} selectedOption={settings.model}
-          onChange={(o) => guide.save("model", o.data)} />
       </PanelSectionRow>
       <PanelSectionRow>
         <DropdownItem label="思考强度" description="需要算数或规划时调高，会更慢、更耗用量" rgOptions={EFFORTS} selectedOption={settings.effort}
