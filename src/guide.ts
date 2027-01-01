@@ -72,6 +72,7 @@ export interface State {
   hintRead: boolean; // the hint has slid across the screen, or stood there long enough
   words: boolean; // the hint may be shown; with captions switched off, only when nothing else would be
   run: number;
+  activeCoach?: CoachId; // the one answering, even if the player has since switched
   marks: Mark[];
   others: CoachId[]; // the AIs that were asked besides the coach; each has a lane in this order
   voices: Second[];
@@ -219,10 +220,10 @@ export class Guide {
     return run === this.run && !this.syncGame();
   }
 
-  private onCaptured = (auto: boolean, colors: Colors, others: CoachId[], run: number) => {
+  private onCaptured = (auto: boolean, colors: Colors, others: CoachId[], run: number, activeCoach?: CoachId) => {
     if (!this.current(run) || !this.asking) return;
     this.waiting = new Set(others);
-    this.set({ colors, others });
+    this.set({ colors, others, activeCoach });
     if (this.state.phase === "capturing") this.set({ phase: auto ? "idle" : "thinking" });
   };
 
@@ -232,10 +233,18 @@ export class Guide {
   };
 
   private onSecond = (run: number, coach: CoachId, lang: string, hint: string, done: boolean, problem: string) => {
-    if (!this.current(run) || this.screen === "replaced" || this.state.settings?.captions === false) return;
+    if (!this.current(run) || this.screen === "replaced") return;
     if (done) {
       this.waiting.delete(coach);
       this.set({ problems: { ...this.state.problems, [coach]: problem } });
+    }
+    // Hiding the caption must not swallow the event that releases the next question.
+    if (this.state.settings?.captions === false) {
+      if (done) {
+        this.rest();
+        this.next().catch(console.error);
+      }
+      return;
     }
     const rest = (voices: Second[]) => voices.filter((v) => v.coach !== coach);
     const { voices, lastVoices } = this.state;
@@ -302,7 +311,7 @@ export class Guide {
     const sign = (coach: CoachId) => others.length ? coach : undefined;
     return [
       ...passing,
-      ...(phase !== "error" && words && hint && !hintRead ? [{ run, lane, text: hint, lang, sign: sign(settings?.coach ?? "claude") }] : []),
+      ...(phase !== "error" && words && hint && !hintRead ? [{ run, lane, text: hint, lang, sign: sign(this.state.activeCoach ?? settings?.coach ?? "claude") }] : []),
       ...voices.filter((v) => v.hint && !v.read && others.includes(v.coach))
         .map((v) => ({ run, lane: lane + 1 + others.indexOf(v.coach), text: v.hint, lang: v.lang, sign: v.coach })),
     ];
@@ -343,7 +352,7 @@ export class Guide {
 
   private letGo() {
     const { hold } = this;
-    if (!hold) return;
+    if (!hold || this.syncGame()) return;
     this.hold = undefined;
     clearTimeout(hold.timer);
     this.set({ recording: false });
@@ -376,7 +385,8 @@ export class Guide {
 
   /** No more questions at a time than TASKS_MAX. */
   private full() {
-    const now = this.queue.length + (this.asking === "manual" || this.waiting.size ? 1 : 0);
+    // A menu question can arrive between button down and button up.
+    const now = this.queue.length + Number(!!this.hold) + (this.asking === "manual" || this.waiting.size ? 1 : 0);
     if (now < TASKS_MAX) return false;
     this.tell(`最多同时处理 ${TASKS_MAX} 个问题，请稍等`);
     return true;
@@ -396,7 +406,7 @@ export class Guide {
     this.set({ snapping: true });
     try {
       if (marked) await sleep(200);
-      if (this.state.game !== game) return {};
+      if (this.syncGame() || this.state.game !== game) return {};
       return await takeShot(this.inkAreas());
     } catch (e) {
       console.error("[Skydeck]", e);
@@ -444,7 +454,7 @@ export class Guide {
     this.asking = false;
     this.waiting.clear();
     clearTimeout(this.hideTimer);
-    this.set({ phase: "idle", hint: "", marks: [], others: [], voices: [], lane: 0, passing: this.sliding() });
+    this.set({ phase: "idle", activeCoach: undefined, hint: "", marks: [], others: [], voices: [], lane: 0, passing: this.sliding() });
   };
 
   /** Everything off the screen at once: it is about another game, or the plugin stops. */
@@ -473,7 +483,7 @@ export class Guide {
   };
 
   ask = async (question: Task["question"] = "", auto = false, shot?: Task["shot"]): Promise<void> => {
-    if (this.syncGame() && auto) return;
+    if (this.syncGame() && (auto || shot)) return;
     if (this.asking) return;
     if (!auto) shot ??= this.snap();
     if (this.waiting.size) cancel(this.run).catch(console.error);
@@ -492,7 +502,7 @@ export class Guide {
     // An automatic question takes its screenshot now. The rest of our drawing must be gone by then.
     const wasVisible = this.state.phase !== "idle";
     const words = this.state.settings?.captions !== false || !!question || (this.state.settings?.depth ?? "answer") !== "answer";
-    this.set({ phase: auto ? "capturing" : "thinking", run, hintRead: false, words, hint: "", marks: [], others: [], voices: [], lane, passing, lastVoices: [] });
+    this.set({ phase: auto ? "capturing" : "thinking", run, activeCoach: undefined, hintRead: false, words, hint: "", marks: [], others: [], voices: [], lane, passing, lastVoices: [] });
     if (auto && wasVisible) await sleep(200);
     let answer: Answer;
     try {

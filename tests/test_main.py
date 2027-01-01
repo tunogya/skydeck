@@ -546,6 +546,73 @@ class Unit(unittest.TestCase):
                 await p._unload()
         asyncio.run(go())
 
+    def test_expired_coach_without_opening_menu(self):
+        async def go():
+            p = main.Plugin(); await p._main()
+            p.settings = {**main.DEFAULTS, "both": True}
+            p.coaches = [{"id": "codex", "state": "signed_out"}]
+            p.coaches_until["codex"] = main.time.monotonic() + 30
+            shot = b"jpeg", 100, 100, bytes(3 * main.THUMB_W * main.THUMB_H)
+            worker = types.SimpleNamespace(ask=AsyncMock(return_value='{"hint":"ok"}'), key=("claude",), left={})
+            try:
+                with patch.object(main, "find_program", return_value="mock"), patch.object(main, "find_claude") as claude, \
+                     patch.object(main, "find_by_starting", return_value={"state": "ready"}) as codex, \
+                     patch.object(main, "capture", return_value=shot), patch.object(p, "_get_worker", return_value=worker):
+                    self.assertFalse(await p._available("codex"))
+                    codex.assert_not_awaited()
+                    p.coaches_until["codex"] = 0
+                    await p.analyze("G", run_id=91)
+                    await p.voices["codex"].task
+                    self.assertEqual(worker.ask.await_count, 2)
+                    codex.assert_awaited_once_with("codex")
+                    p.coaches_until["codex"] = 0
+                    codex.return_value = {"state": "signed_out"}
+                    self.assertEqual(await asyncio.gather(p._available("codex"), p._available("codex")), [False, False])
+                    self.assertEqual(codex.await_count, 2)
+                    claude.assert_not_awaited()
+            finally:
+                await p._unload()
+        asyncio.run(go())
+
+    def test_settings_follow_the_picture(self):
+        async def go():
+            p = main.Plugin(); await p._main()
+            old = {**main.DEFAULTS, "language": "en", "games": {"G": {
+                "coach": "codex", "codex_model": "see", "both": True, "depth": "point", "effort": "high"}}}
+            new = {**main.DEFAULTS, "language": "ja"}
+            async def capture():
+                p.settings = new
+                return b"jpeg", 100, 100, bytes(3 * main.THUMB_W * main.THUMB_H)
+            def worker(coach):
+                def make(*args):
+                    return types.SimpleNamespace(key=(coach, *args), left={}, used=False, alive=lambda: True,
+                                                 start=AsyncMock(), stop=AsyncMock(), ask=AsyncMock(return_value='{"hint":"ok"}'))
+                return make
+            try:
+                with patch.object(main, "capture", capture), patch.object(main, "find_program", return_value="mock"), \
+                     patch.object(p, "_available", return_value=True), patch.dict(main.WORKERS, {c: worker(c) for c in main.COACHES}):
+                    p.settings = old
+                    shot = (await p.take_shot())["shot"]
+                    await p.analyze("G", shot=shot, run_id=92)
+                    await p.voices["claude"].task
+                    self.assertEqual(p.worker.key, ("codex", "see", "high", "G", "main"))
+                    self.assertEqual(p.workers["claude"].key, ("claude", old["model"], "high", "G", "second"))
+                    for seat, depth in (("main", "point"), ("claude", "nudge")):
+                        text = p.workers[seat].ask.await_args.args[1]
+                        self.assertIn("settings: en", text)
+                        self.assertIn(main.LIMITS[depth], text)
+                    await p.analyze("G", run_id=93)
+                    self.assertEqual(p.worker.key[0], "claude")
+                    self.assertIn("settings: ja", p.worker.ask.await_args.args[1])
+                    self.assertFalse(p.voices)
+                    p.settings = old
+                    await p.analyze("G", auto=True, run_id=94)
+                    self.assertEqual(p.worker.key[0], "codex")
+                    self.assertIn("settings: en", p.worker.ask.await_args.args[1])
+            finally:
+                await p._unload()
+        asyncio.run(go())
+
     def test_cancel_during_capture(self):
         async def go():
             p = main.Plugin(); await p._main()
@@ -652,18 +719,28 @@ print("1\\tbluez_input.AA\\tx\\n2\\talsa_output.a.monitor\\tx\\n3\\talsa_input.d
             return b"jpeg", 100, 100, bytes(3 * main.THUMB_W * main.THUMB_H)
 
         async def say(p):
+            ready = asyncio.Event()
+            levels = []
+            def on_level(level):
+                p._on_level(level)
+                levels.append(level)
+                if len(levels) == 10:  # the fake microphone has delivered one second
+                    ready.set()
+            p.recorder.on_level = on_level
             self.assertEqual(await p.start_talk("G"), {})
-            await asyncio.sleep(.4)
+            await asyncio.wait_for(ready.wait(), 5)
             return await p.stop_talk()
 
         async def go():
             p = main.Plugin(); await p._main()
             p.settings, p.notes = {**main.DEFAULTS, "coach": "codex"}, {}
             p.coaches = [{"id": c, "state": "ready"} for c in main.COACHES]
+            os.makedirs(main.decky.DECKY_PLUGIN_SETTINGS_DIR, exist_ok=True)
             real, main.capture = main.capture, fake_capture
             main.decky.DECKY_USER_HOME, old_home = home, main.decky.DECKY_USER_HOME
             try:
-                self.assertRegex((await say(p))["question"], r"^/voice\d+$")
+                spoken = await say(p)
+                self.assertRegex(spoken.get("question", ""), r"^/voice\d+$", spoken)
                 levels = [e[1] for e in events if e[0] == "level"]
                 self.assertTrue(levels and all(l == 1 for l in levels), levels)
                 self.assertEqual(main.Recorder.level(bytes(3200)), 0)
@@ -680,15 +757,28 @@ print("1\\tbluez_input.AA\\tx\\n2\\talsa_output.a.monitor\\tx\\n3\\talsa_input.d
                 p.settings["coach"] = "claude"
                 p.sounds.clear()
                 one, two = (await say(p))["question"], (await say(p))["question"]  # the second does not spoil the first
-                answer = await p.analyze("G", one, False, 74)
+                p.settings = {**p.settings, "codex_model": "see"}
+                shot = (await p.take_shot())["shot"]
+                p.settings = {**p.settings, "coach": "codex", "codex_model": ""}
+                answer = await p.analyze("G", one, False, 74, shot=shot)
                 self.assertEqual(answer.get("heard"), "怎么 打", answer); self.assertIsNotNone(p.listener)  # it is needed once more
+                self.assertEqual((p.worker.key[0], (await p.listener).model), ("claude", "see"))
+                p.settings = {**p.settings, "coach": "claude"}
                 self.assertEqual((await p.analyze("G", two, False, 75)).get("heard"), "怎么 打"); self.assertIsNone(p.listener)
                 put("mode", "mumble"); unheard = await p.analyze("G", (await say(p))["question"], False, 76)
                 self.assertTrue(unheard["unheard"], unheard); self.assertIsNone(p.listener)
                 put("mode", "slow"); question = (await say(p))["question"]
-                asking = asyncio.create_task(p.analyze("G", question, False, 77)); await asyncio.sleep(1); worker = await p.listener
-                await p.cancel(77)
-                self.assertEqual(await asyncio.wait_for(asking, 4), {"cancelled": True}); self.assertFalse(worker.alive())
+                listening = asyncio.Event()
+                ask = main.CodexWorker.ask
+                async def started(worker, *args):
+                    listening.set()
+                    return await ask(worker, *args)
+                with patch.object(main.CodexWorker, "ask", started):
+                    asking = asyncio.create_task(p.analyze("G", question, False, 77))
+                    await asyncio.wait_for(listening.wait(), 5)
+                    worker = await p.listener
+                    await p.cancel(77)
+                    self.assertEqual(await asyncio.wait_for(asking, 4), {"cancelled": True}); self.assertFalse(worker.alive())
                 shot = (await p.take_shot([(0, 0, 1, .1)]))["shot"]
                 self.assertIn("截图", (await p.analyze("G", "", False, 78, shot=99))["error"])
                 await p.analyze("G", "", False, 79, shot=shot); self.assertEqual((p.shots, p.asked_covered), ({}, [(0, 0, 1, .1)]))
@@ -701,7 +791,9 @@ print("1\\tbluez_input.AA\\tx\\n2\\talsa_output.a.monitor\\tx\\n3\\talsa_input.d
                 self.assertEqual((await p.set_setting("hotkey", "L4"))["hotkey"], "L4"); self.assertEqual((await p.set_setting("hotkey", 3))["hotkey"], "L4")
             finally:
                 main.capture, main.decky.DECKY_USER_HOME = real, old_home
-                await p._unload(); os.remove(p._path)
+                await p._unload()
+                if os.path.exists(p._path):
+                    os.remove(p._path)
         asyncio.run(go())
 
     def test_dropped_features_leave_nothing(self):

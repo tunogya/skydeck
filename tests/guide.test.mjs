@@ -535,6 +535,67 @@ test("questions wait in line with their own pictures, cancel nothing, and three 
   assert.deepEqual([guide.state.phase, cancelled.length], ["error", 0]);
 });
 
+test("a held question reserves the last slot while a menu question arrives", async t => {
+  const { guide, requests, events, tap, hold, shots } = setup(t);
+  await tap(); await tap(); await hold();
+  const menu = guide.askFromMenu("extra");
+  t.mock.timers.tick(700);
+  await menu;
+  assert.match(guide.state.notice, /最多同时处理 3 个/);
+  assert.equal(shots.length, 3);
+  requests[0].resolve({ hint: "first" }); // the line can advance while recording
+  await nextTurn();
+  events.button(false);
+  await nextTurn();
+  requests[1].resolve({ hint: "second" });
+  await nextTurn();
+  assert.deepEqual([requests[2].question, requests[2].shot, guide.state.queued], ["/voice", 3, 0]);
+});
+
+test("switching off captions still lets a second coach finish and release the queue", async t => {
+  const { guide, requests, events, tap, noted } = setup(t, {
+    get_settings: async () => ({ captions: true, both: true, steam_notes: true }),
+    set_setting: async () => ({ captions: false, both: true, steam_notes: true }),
+  });
+  await tap(); await tap();
+  const first = requests[0];
+  events.captured(false, {}, ["codex"], first.run, "claude");
+  first.resolve({ hint: "main", marks: [{ step: 1 }] });
+  await nextTurn();
+  await guide.save("captions", false);
+  events.second(first.run, "codex", "en", "partial", false, "");
+  assert.deepEqual([guide.state.voices.length, requests.length], [0, 1]);
+  events.second(first.run, "codex", "en", "done", true, "");
+  await nextTurn();
+  assert.deepEqual([requests.length, requests[1].shot, guide.state.queued, noted.length], [2, 2, 0, 1]);
+});
+
+test("a release before the game timer ticks cannot send an old picture to the new game", async t => {
+  const { router, events, talked, requests, hold } = setup(t);
+  await hold();
+  t.mock.timers.tick(500);
+  router.MainRunningApp = { appid: 2, display_name: "Other" };
+  events.button(false);
+  await nextTurn();
+  assert.deepEqual([talked.at(-1), requests.length], ["cancel", 0]);
+});
+
+test("the coach that received the picture keeps its sign after a settings change", async t => {
+  const { guide, requests, events, tap } = setup(t, {
+    get_settings: async () => ({ captions: true, both: true, coach: "claude" }),
+    set_setting: async () => ({ captions: true, both: true, coach: "codex" }),
+  });
+  await tap(); await tap();
+  const first = requests[0];
+  events.captured(false, {}, ["codex"], first.run, "claude");
+  await guide.save("coach", "codex");
+  assert.equal(guide.state.activeCoach, "claude");
+  first.resolve({ hint: "main" });
+  events.second(first.run, "codex", "en", "second", true, "");
+  await nextTurn();
+  assert.deepEqual(Array.from(guide.state.passing, p => p.sign), ["claude", "codex"]);
+});
+
 test("an error and another game empty the line", async t => {
   const { guide, router, requests, tap } = setup(t);
   await tap(); await tap(); await tap();

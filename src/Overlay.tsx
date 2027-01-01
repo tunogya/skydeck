@@ -278,7 +278,7 @@ const Shape: FC<{ mark: Mark; lang: string }> = ({ lang, mark: { type, label, x1
 };
 
 export const Overlay: FC = () => {
-  const { game, phase, lang, hint, hintRead, words, run, marks, colors, looking, settings, recording, snapping, notice, queued, others, voices, lane: first, passing, left } = useGuide();
+  const { game, phase, lang, hint, hintRead, words, run, activeCoach, marks, colors, looking, settings, recording, snapping, notice, queued, others, voices, lane: first, passing, left } = useGuide();
   const root = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     guide.inkAreas = () => inkAreas(root.current);
@@ -292,7 +292,7 @@ export const Overlay: FC = () => {
   const busy = recording || !!notice || phase === "thinking" || phase === "showing" || phase === "error";
   const problem = notice || (phase === "error" ? hint : "");
   const mood: Mood = recording ? "listening" : phase === "thinking" ? "thinking" : problem ? "failed" : "resting";
-  const coach = settings?.coach ?? "claude";
+  const coach = activeCoach ?? settings?.coach ?? "claude";
   const own = coach === "claude" ? colors.crab : colors.logo;
   const pinned = !!settings?.pinned;
   const inLane = (lane: number) => colors.lanes[Math.min(lane, colors.lanes.length - 1)];

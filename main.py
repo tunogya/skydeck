@@ -998,7 +998,6 @@ class Plugin:
         self.look_logged = False
         self.notes = self._load_notes()
         self.notes_epoch = 0
-        self.depth = "answer"  # of the answer being written
         self.note_title = ""  # of the Steam note that the replies go to now
         self.scene = None  # game, title, when it was last seen
         self.last_hint = None
@@ -1060,10 +1059,11 @@ class Plugin:
     async def get_settings(self):
         return self.settings
 
-    def _for(self, game):
+    def _for(self, game, stored=None):
         """The settings as they are for this game."""
-        own = self.settings["games"].get(game)
-        return {**self.settings, **{k: v for k, v in own.items() if k in PER_GAME}} if own else self.settings
+        stored = self.settings if stored is None else stored
+        own = stored["games"].get(game, {})
+        return {**stored, **{k: v for k, v in own.items() if k in PER_GAME}}
 
     async def set_setting(self, key, value, game=""):
         """Changes the game's own value if it has its own settings. The key "own" gives it some, or takes them away."""
@@ -1108,9 +1108,12 @@ class Plugin:
 
     async def get_coaches(self):
         """Which AI programs are installed on this Deck and signed in."""
+        return await self._refresh_coaches(COACHES)
+
+    async def _refresh_coaches(self, keys):
         async with self.coaches_lock:
             now = time.monotonic()
-            stale = [key for key in COACHES if now >= self.coaches_until.get(key, 0)]
+            stale = [key for key in keys if now >= self.coaches_until.get(key, 0)]
             if not stale:
                 return self.coaches
             found = await asyncio.gather(*(find_claude() if key == "claude" else find_by_starting(key)
@@ -1124,14 +1127,16 @@ class Plugin:
                 cached[key] = {"id": key, "name": name, **result}
                 ttl = self.COACHES_KEEP if result["state"] == "ready" else self.COACHES_RETRY
                 self.coaches_until[key] = time.monotonic() + ttl
-            self.coaches = [cached[key] for key in COACHES]
+            self.coaches = [cached[key] for key in COACHES if key in cached]
             return self.coaches
 
     async def _available(self, coach):
         """Uses what is known already: looking again at every question would cost the game something."""
         if not find_program(PROGRAMS[coach]):
             return False
-        return any(c["id"] == coach and c["state"] == "ready" for c in self.coaches or await self.get_coaches())
+        if time.monotonic() >= self.coaches_until.get(coach, 0):
+            await self._refresh_coaches([coach])
+        return any(c["id"] == coach and c["state"] == "ready" for c in self.coaches)
 
     # notes ------------------------------------------------------------------
     @property
@@ -1175,12 +1180,15 @@ class Plugin:
         """Called as soon as the button goes down, so that the first word is not lost. A short press cancels it again."""
         self.talk += 1
         talk = self.talk
+        settings = self._for(game)
         async with self.talk_lock:
             if talk != self.talk:
                 return {}
             try:
                 if not await self._available("codex"):
                     raise GuideError("长按说话要靠 Codex 来听，请先在桌面模式安装并登录 Codex")
+                if talk != self.talk:
+                    return {}
                 await self.recorder.start()
             except GuideError as e:
                 return {"error": str(e)}
@@ -1191,12 +1199,11 @@ class Plugin:
         def still():
             return talk == self.talk and self.recorder.proc
         self.loop.call_later(Recorder.MAX_SECONDS + 5, lambda: still() and asyncio.ensure_future(self.cancel_talk()))  # the guide should have ended it
-        self.loop.call_later(self.LISTEN_AFTER, lambda: still() and self._listen_early(game))
+        self.loop.call_later(self.LISTEN_AFTER, lambda: still() and self._listen_early(settings))
         return {}
 
-    def _listen_early(self, game):
+    def _listen_early(self, settings):
         """For a coach that can't hear: starting Codex takes a second or two, which pass while the player speaks."""
-        settings = self._for(game)
         if settings["coach"] == "codex" or self.listener:
             return
 
@@ -1236,15 +1243,19 @@ class Plugin:
         if not self.sounds:
             await self._stop_listener()
 
-    async def _write_down(self, recording, game):
+    async def _write_down(self, recording, settings):
         """What the player says, in words. Empty if nothing can be made out."""
         started, done = time.monotonic(), False
 
         async def on_text(_):
             pass
         try:
-            self._listen_early(game)
+            self._listen_early(settings)
             worker = await asyncio.shield(self.listener)
+            if worker.model != settings["codex_model"]:  # a queued question may use a different model
+                await self._stop_listener()
+                self._listen_early(settings)
+                worker = await asyncio.shield(self.listener)
             if worker.used:
                 await worker.forget()
             text = await worker.ask(None, "Write down the question.", on_text, self.sounds[recording])
@@ -1260,8 +1271,12 @@ class Plugin:
         """Keep what is on the screen now for a question that may have to wait. `covered`: where our own drawing is."""
         self.shot += 1
         shot = self.shot
+        # _save replaces the settings and any changed per-game dictionaries. Keep the
+        # original choices with the picture, even while earlier questions are answered.
+        stored = self.settings
+        self._watch_idle()
         try:
-            self.shots[shot] = (*await capture(), list(covered))
+            self.shots[shot] = (await capture(), list(covered), stored)
             self._trim(self.shots)
             return {"shot": shot}
         except GuideError as e:
@@ -1302,10 +1317,10 @@ class Plugin:
             self.shots.clear()
             await self._stop_listener()
 
-    async def _get_worker(self, game, seat="main"):
+    async def _get_worker(self, game, seat="main", *, settings=None):
+        settings = settings or self._for(game)
         self._watch_idle()
         async with self.worker_locks[seat]:
-            settings = self._for(game)
             coach = settings["coach"] if seat == "main" else seat
             model = settings["model" if coach == "claude" else f"{coach}_model"]
             role = ("second" if seat != "main" else "words" if not settings["marks"]
@@ -1323,10 +1338,11 @@ class Plugin:
     async def warm_up(self, game):
         """Start the coach early (it takes seconds). Sends nothing."""
         if not self.busy:
+            settings = self._for(game)
             try:
-                await self._get_worker(game)
+                await self._get_worker(game, settings=settings)
             except GuideError as e:
-                self.coaches_until.pop(self._for(game)["coach"], None)
+                self.coaches_until.pop(settings["coach"], None)
                 return {"error": str(e)}
         return {}
 
@@ -1396,13 +1412,15 @@ class Plugin:
         for voice in voices.values():
             await voice.cancel()
 
-    def _question(self, game, question, width, height, steam_lang, seat="main", spoken=False):
+    def _question(self, game, question, width, height, steam_lang, seat="main", spoken=False, *, settings=None):
+        settings = settings or self._for(game)
+        depth = settings["depth"]
         text = [f"Screenshot size: {width}x{height} pixels. Game: {game or 'none, this is the Steam menu'}."]
-        if self.settings["language"]:
-            text.append(f"The player chose this language in the settings: {self.settings['language']}.")
+        if settings["language"]:
+            text.append(f"The player chose this language in the settings: {settings['language']}.")
         else:
             text.append(f"Language used so far: {self.langs.get(game) or 'none yet'}. Language of Steam: {steam_lang}.")
-        if goal := str(self.settings["goals"].get(game, "")).strip():
+        if goal := str(settings["goals"].get(game, "")).strip():
             text.append(f"The player's overall goal: {goal}")
         if notes := self.notes.get(game):
             text.append(f"{'Your notes' if seat == 'main' else 'The coach\'s notes'} so far: {notes}")
@@ -1412,9 +1430,9 @@ class Plugin:
             text.append(f"The scene so far: {self.scene[1]}")
         if seat == "main" and self.note_title:
             text.append(f"The title so far: {self.note_title}")
-        if limit := LIMITS.get(self.depth if seat == "main" else {"point": "nudge"}.get(self.depth, self.depth)):  # only the coach can point
+        if limit := LIMITS.get("nudge" if seat != "main" and depth == "point" else depth):  # only the coach can point
             text.append(limit + LIMIT_RULE)
-            if self.depth == "point" and seat == "main" and not self._for(game)["marks"]:
+            if depth == "point" and seat == "main" and not settings["marks"]:
                 text.append("Marks are switched off, so name the things to look at in hint instead.")
         if question == VOICE:
             text += [VOICE_RULE, ASK_RULE]
@@ -1432,10 +1450,10 @@ class Plugin:
         recording = question if re.fullmatch(VOICE + r"\d+", question) else None
         if recording:
             question = VOICE
-        settings = self._for(game)
+        saved = self.shots.get(shot)
+        settings = self._for(game, saved[2] if saved else None)
         coach_id = settings["coach"]
         self.note_title = note_title
-        self.depth = settings["depth"]
         started = time.monotonic()
         try:
             before, self.voices = self.voices, {}
@@ -1445,8 +1463,8 @@ class Plugin:
                 return {"cancelled": True}
             if shot is None:
                 jpeg, width, height, thumb = await capture()
-            elif shot in self.shots:
-                jpeg, width, height, thumb, covered = self.shots[shot]
+            elif saved:
+                (jpeg, width, height, thumb), covered, _ = saved
             else:
                 raise GuideError("截图已经不在了，请再问一次")
             if self.cancelled:
@@ -1457,7 +1475,7 @@ class Plugin:
             if recording and coach_id != "codex":
                 if recording not in self.sounds:
                     raise GuideError("录音已经不在了，请再说一次")
-                self.answer_task = asyncio.create_task(self._write_down(recording, game))
+                self.answer_task = asyncio.create_task(self._write_down(recording, settings))
                 try:
                     question = heard = await asyncio.wait_for(self.answer_task, ASK_TIMEOUT)
                 except asyncio.CancelledError:
@@ -1467,21 +1485,23 @@ class Plugin:
                     return {"cancelled": True}
                 if not heard:
                     return {"error": "没听清，请再说一次", "unheard": True}
-            states = {c["id"]: c["state"] for c in self.coaches or []}
+            # An expired negative result must reach _available in the background.
+            now = time.monotonic()
+            states = {c["id"]: c["state"] for c in self.coaches if now < self.coaches_until.get(c["id"], 0)}
             others = [c for c in COACHES if c != coach_id and settings["both"] and settings["captions"] and not auto and question != VOICE  # only the coach can hear it
                       and states.get(c, "ready") == "ready" and find_program(PROGRAMS[c])]
-            await decky.emit("captured", auto, pick_colors(thumb, self.settings["crab"]), others, run_id)
+            await decky.emit("captured", auto, pick_colors(thumb, settings["crab"]), others, run_id, coach_id)
             if self.cancelled:
                 return {"cancelled": True}
             for coach in others:
                 voice = self.voices[coach] = SecondVoice()
                 voice.task = asyncio.create_task(self._ask_second(
-                    coach, voice, before.get(coach), run_id, game, question, jpeg, width, height, steam_lang, bool(heard)))
+                    coach, voice, before.get(coach), run_id, game, question, jpeg, width, height, steam_lang, bool(heard), settings))
             epoch, shown, first = self.notes_epoch, None, None
-            with_marks = settings["marks"] and self.depth != "nudge"
+            with_marks = settings["marks"] and settings["depth"] != "nudge"
 
             def no_order(marks):
-                if self.depth == "point":  # an order to do things in would be the answer
+                if settings["depth"] == "point":  # an order to do things in would be the answer
                     for mark in marks:
                         mark.pop("step", None)
 
@@ -1496,10 +1516,10 @@ class Plugin:
                     await decky.emit("partial", run_id, *partial)
 
             async def ask():
-                self.asking = await self._get_worker(game)
+                self.asking = await self._get_worker(game, settings=settings)
                 if self.cancelled:
                     return None
-                given = jpeg, self._question(game, question, width, height, steam_lang, spoken=bool(heard)), on_text
+                given = jpeg, self._question(game, question, width, height, steam_lang, spoken=bool(heard), settings=settings), on_text
                 if question != VOICE:
                     return await self.asking.ask(*given)
                 if recording not in self.sounds:
@@ -1522,7 +1542,7 @@ class Plugin:
             notes = answer.pop("notes")
             if notes and epoch == self.notes_epoch:
                 self._save_notes(game, notes)
-            if answer["lang"] and not question.strip() and not self.settings["language"]:  # neither says what the game is in
+            if answer["lang"] and not question.strip() and not settings["language"]:  # neither says what the game is in
                 self.langs[game] = answer["lang"]
             self.seen.append([time.monotonic(), grey(thumb), self.asked_covered])
             self.last_hint = (game, answer["hint"], time.monotonic())
@@ -1560,7 +1580,7 @@ class Plugin:
             self.left[coach].update(worker.left)
             await decky.emit("left", coach, list(self.left[coach].values()))
 
-    async def _ask_second(self, coach, voice, before, run_id, game, question, jpeg, width, height, steam_lang, spoken=False):
+    async def _ask_second(self, coach, voice, before, run_id, game, question, jpeg, width, height, steam_lang, spoken, settings):
         """Emits "second": run, who, language, the words so far, whether that is all, what went wrong."""
         name, started, shown = COACHES[coach], time.monotonic(), ""
 
@@ -1575,12 +1595,13 @@ class Plugin:
                 await say(lang, hint, False)
 
         async def ask():
-            worker = await self._get_worker(game, coach)
+            worker = await self._get_worker(game, coach, settings=settings)
             if voice.cancelled:
                 return None
             voice.worker = worker
             try:
-                return await worker.ask(jpeg, self._question(game, question, width, height, steam_lang, "second", spoken), on_text)
+                text = self._question(game, question, width, height, steam_lang, "second", spoken, settings=settings)
+                return await worker.ask(jpeg, text, on_text)
             finally:
                 voice.worker = None
         try:
