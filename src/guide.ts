@@ -62,7 +62,10 @@ interface Look { changed?: boolean; settled?: boolean; skip?: boolean; error?: s
 export type Area = [number, number, number, number];
 export interface State {
   game: { id: number; name: string; shortcut: boolean }; // shortcut: added to Steam by the player
-  phase: "idle" | "listening" | "capturing" | "thinking" | "showing" | "error";
+  phase: "idle" | "capturing" | "thinking" | "showing" | "error";
+  voice?: "recording" | "writing"; // a spoken question on its way, whatever else is going on
+  notice?: string; // why it came to nothing
+  queued: number; // questions that wait until the coach is free
   lang: string; // language code of the hint and the labels; empty for our own texts
   hint: string;
   lastDepth?: Depth; // of lastHint
@@ -99,7 +102,7 @@ const clearMemory = callable<[game: string], string>("clear_notes");
 export const FOLLOW_UPS: Record<string, string> = { "/more": "再多说一点", "/why": "为什么？", "/other": "还有别的办法吗？" };
 /** Those that fit the last hint, the one for two presses first: more of it as long as something is held back, then why. */
 export const followUps = ({ lastDepth }: State) => Object.keys(FOLLOW_UPS).filter((id) => id !== "/more" || (lastDepth ?? "answer") !== "answer");
-/** Stands for a question in a recording that the backend keeps for the coach. */
+/** Starts the name of a recording that the backend keeps for the coach to hear. */
 const VOICE = "/voice";
 const TALK_MAX_MS = 20_000; // as in the backend
 const startTalk = callable<[game: string], { error?: string }>("start_talk");
@@ -121,6 +124,7 @@ const steamLanguage = async (): Promise<string> => {
     return "schinese"; // like the menu
   }
 };
+const QUEUE_MAX = 3; // each one uses up some of the plan
 const KEEP_SECONDS = 120; // marks stay while the player acts on them; a tap closes them sooner
 const TITLE_MS = 1500; // the answer matters more than the title of a note
 const TWICE_MS = 400; // between two presses
@@ -134,7 +138,7 @@ const PLAN_STOP = 10; // percent left of the plan at which the rest is kept for 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export class Guide {
-  state: State = { game: currentGame(), phase: "idle", lang: "", hint: "", lastHint: "", hintRead: false, words: true, run: 0, marks: [], auto: false, looking: false,
+  state: State = { game: currentGame(), phase: "idle", lang: "", hint: "", lastHint: "", queued: 0, hintRead: false, words: true, run: 0, marks: [], auto: false, looking: false,
     others: [], voices: [], lane: 0, passing: [], lastVoices: [], problems: {}, left: {},
     colors: { crab: "#d97757", logo: "#ffffff", error: "#ff6b6b", lanes: [LANE, LANE] } };
   private listeners = new Set<() => void>();
@@ -148,6 +152,9 @@ export class Guide {
   private lastPress = 0;
   private pressTimer?: ReturnType<typeof setTimeout>;
   private canAskOn = false;
+  private queue: string[] = [];
+  private waiting = new Set<CoachId>(); // other AIs that are not done with this run
+  private noticeTimer?: ReturnType<typeof setTimeout>;
   private talk?: { stopping: boolean; timer?: ReturnType<typeof setTimeout> }; // from the first press until the question is known
   private answeredAt = 0;
   private question = ""; // of the current run
@@ -218,6 +225,7 @@ export class Guide {
 
   private onCaptured = (auto: boolean, colors: Colors, others: CoachId[], run: number) => {
     if (!this.current(run) || !this.asking) return;
+    this.waiting = new Set(others);
     this.set({ colors, others });
     if (this.state.phase === "capturing") this.set({ phase: auto ? "idle" : "thinking" });
   };
@@ -229,16 +237,24 @@ export class Guide {
 
   private onSecond = (run: number, coach: CoachId, lang: string, hint: string, done: boolean, problem: string) => {
     if (!this.current(run) || this.screen === "replaced" || this.state.settings?.captions === false) return;
-    if (done) this.set({ problems: { ...this.state.problems, [coach]: problem } });
+    if (done) {
+      this.waiting.delete(coach);
+      this.set({ problems: { ...this.state.problems, [coach]: problem } });
+    }
     const rest = (voices: Second[]) => voices.filter((v) => v.coach !== coach);
     const { voices, lastVoices } = this.state;
     const read = voices.some((v) => v.coach === coach && v.read);
     const now: Second[] = done && !hint ? [] : [{ coach, lang, hint, done, read }];
     this.set({ voices: [...rest(voices), ...now], ...(done ? { lastVoices: [...rest(lastVoices), ...now] } : {}) });
-    if (!done || !hint) return this.rest();
+    if (!done) return this.rest();
+    if (!hint) {
+      this.rest();
+      return void this.next().catch(console.error);
+    }
     if (this.unnoted) this.unnoted.push({ who: NAMES[coach], hint });
     else this.note([{ who: NAMES[coach], hint }]);
     this.rest();
+    this.next().catch(console.error);
   };
 
   /** Captions pass quickly; the Steam notes keep them. */
@@ -298,7 +314,7 @@ export class Guide {
 
   /** Is another AI still thinking, or its caption still on the way? */
   private talking() {
-    return this.state.voices.some((v) => !(v.done && v.read));
+    return this.waiting.size > 0 || this.state.voices.some((v) => !(v.done && v.read));
   }
 
   /** Is there a pinned caption? It stays until the player closes it, the next question or the time limit. */
@@ -313,7 +329,7 @@ export class Guide {
     if (phase === "showing" && hintRead && !marks.length && !this.talking() && !this.pinned()) this.dismiss();
   }
 
-  /** One press asks, or ends what is going on. Two quick ones ask on about the last hint. */
+  /** One press asks, or clears the marks. While the coach works on an answer, the next question waits in line. Two quick ones ask on about the last hint. */
   private onButton = () => {
     const now = Date.now();
     const twice = now - this.lastPress < TWICE_MS;
@@ -321,18 +337,45 @@ export class Guide {
     if (twice) {
       clearTimeout(this.pressTimer);
       if (this.canAskOn) this.ask(followUps(this.state)[0]);
-      return; // otherwise it is part of the first press, which has just asked or cancelled
+      return; // otherwise it is part of the first press, which has done its work
     }
-    // Not while an answer is being written: the last hint is not the one the player is waiting for.
-    this.canAskOn = this.asking !== "manual" && !!this.state.lastHint && now - this.answeredAt < ASK_ON_MS;
+    const working = this.asking === "manual" || this.waiting.size > 0 || this.state.phase === "thinking";
+    // The last hint is not the one the player is waiting for.
+    this.canAskOn = !working && !!this.state.lastHint && now - this.answeredAt < ASK_ON_MS;
+    if (this.talk && !this.talk.stopping) return this.endVoice(true); // gives up the recording
+    if (working || this.talk) return void this.enqueue("");
     // Captions go by themselves, so with nothing else on the screen there is nothing to end.
     const onlyWords = this.state.phase === "showing" && !this.state.marks.length && !this.pinned();
-    const busy = this.asking === "manual" || (this.state.phase !== "idle" && !onlyWords);
+    const busy = !this.asking && this.state.phase !== "idle" && !onlyWords;
     if (busy || onlyWords || this.asking) this.dismiss(); // automatic guidance may be asking without showing it
     if (busy) return;
     if (this.canAskOn) this.pressTimer = setTimeout(() => this.ask(), TWICE_MS); // a second press may follow
     else this.ask();
   };
+
+  /** Asked at once, or as soon as the coach and the microphone are free. Each gets a screenshot of its own, taken then. */
+  private enqueue(question: string) {
+    if (this.queue.length >= QUEUE_MAX) return;
+    this.queue.push(question);
+    if (this.asking === "auto" && this.state.phase !== "thinking") this.dismiss(); // not on the screen yet
+    return this.next();
+  }
+
+  private async next() {
+    this.set({ queued: this.queue.length });
+    if (this.asking || this.talk || this.waiting.size || !this.queue.length) return;
+    const question = this.queue.shift()!;
+    this.set({ queued: this.queue.length });
+    await this.ask(question);
+  }
+
+  private endVoice(cancel = false) {
+    clearTimeout(this.talk?.timer);
+    this.talk = undefined;
+    this.set({ voice: undefined });
+    if (cancel) cancelTalk().catch(console.error);
+    this.next().catch(console.error);
+  }
 
   /** One press to speak, the next to ask. The other button gives up. */
   private onTalk = () => {
@@ -342,12 +385,9 @@ export class Guide {
 
   private async beginTalk() {
     this.syncGame();
-    // A finished answer stays while the player speaks, perhaps about it.
-    if (this.asking || this.state.phase !== "showing") this.dismiss();
-    clearTimeout(this.hideTimer);
+    clearTimeout(this.pressTimer);
     const talk: NonNullable<Guide["talk"]> = this.talk = { stopping: false };
-    this.autoAnswer = false;
-    this.set({ phase: "listening" });
+    this.set({ voice: "recording", notice: undefined }); // an answer on the screen or on its way stays
     const { game } = this.state;
     let error: string | undefined;
     try {
@@ -360,14 +400,14 @@ export class Guide {
     if (error) return this.failTalk(error);
     if (talk.stopping) return;
     talk.timer = setTimeout(() => this.endTalk(talk).catch(console.error), TALK_MAX_MS);
-    if (this.state.settings?.coach === "codex") warmUp(game.name).catch(console.error); // it takes seconds, which pass while the player speaks
+    if (!this.asking && this.state.settings?.coach === "codex") warmUp(game.name).catch(console.error); // it takes seconds, which pass while the player speaks
   }
 
   private async endTalk(talk: NonNullable<Guide["talk"]>) {
     if (talk.stopping) return;
     talk.stopping = true;
     clearTimeout(talk.timer);
-    this.set({ phase: "thinking" });
+    this.set({ voice: "writing" });
     let result: Awaited<ReturnType<typeof stopTalk>>;
     try {
       result = await stopTalk();
@@ -376,17 +416,17 @@ export class Guide {
       result = { error: "插件后端没有响应" };
     }
     if (this.syncGame() || this.talk !== talk) return;
-    if (result.question) {
-      this.talk = undefined;
-      await this.ask(result.question);
-    } else if (result.error) this.failTalk(result.error);
-    else this.dismiss();
+    if (result.error) return this.failTalk(result.error);
+    this.talk = undefined;
+    this.set({ voice: undefined });
+    await (result.question ? this.enqueue(result.question) : this.next());
   }
 
   private failTalk(error: string) {
-    clearTimeout(this.talk?.timer);
-    this.talk = undefined;
-    this.show("error", error, [], undefined, 4);
+    clearTimeout(this.noticeTimer);
+    this.set({ notice: error });
+    this.noticeTimer = setTimeout(() => this.set({ notice: undefined }), 4000);
+    this.endVoice();
   }
 
   private apply = (stored: Settings) => {
@@ -406,17 +446,13 @@ export class Guide {
     this.rest();
   }
 
-  /** End what is going on. Captions slide on. */
+  /** End the answer. Captions slide on. */
   dismiss = () => {
     this.noteAll();
-    if (this.talk) {
-      clearTimeout(this.talk.timer);
-      this.talk = undefined;
-      cancelTalk().catch(console.error);
-    }
     if (this.pending?.run === this.run || this.state.others.length) cancel(this.run).catch(console.error);
     this.run++;
     this.asking = false;
+    this.waiting.clear();
     clearTimeout(this.hideTimer);
     clearTimeout(this.pressTimer);
     this.set({ phase: "idle", hint: "", marks: [], others: [], voices: [], lane: 0, passing: this.sliding() });
@@ -424,7 +460,11 @@ export class Guide {
 
   /** Everything off the screen at once: it is about another game, or the plugin stops. */
   private clear() {
+    this.queue = [];
+    clearTimeout(this.noticeTimer);
     this.dismiss();
+    this.set({ notice: undefined, queued: 0 });
+    if (this.talk) this.endVoice(true);
     this.set({ passing: [] });
   }
 
@@ -436,7 +476,7 @@ export class Guide {
     await sleep(700);
     this.syncGame();
     // Compare the game, not the run: an old hint that expires meanwhile must not swallow the question.
-    if (this.state.game === game) await this.ask(question);
+    if (this.state.game === game) await this.enqueue(question);
   };
 
   /** `again`: this repeats a question whose screen changed; it is not repeated a second time. */
@@ -449,8 +489,9 @@ export class Guide {
     this.lastAsked = Date.now();
     clearTimeout(this.hideTimer);
     const run = ++this.run;
-    this.question = question === VOICE ? "" : FOLLOW_UPS[question] ?? question;
+    this.question = question.startsWith(VOICE) ? "" : FOLLOW_UPS[question] ?? question;
     this.unnoted = [];
+    this.waiting.clear();
     // Words still sliding by go on undisturbed, and the new ones take a free lane. The coach is told to overlook them.
     const passing = this.sliding();
     const taken = (lane: number) => passing.some((p) => p.lane === lane);
@@ -483,16 +524,21 @@ export class Guide {
     if (answer.error) {
       this.noteAll();
       if (auto) this.setAuto(false);
+      this.queue = []; // they would most likely fail as well
+      this.set({ queued: 0 });
       return this.show("error", answer.error, [], undefined, 6);
     }
     if (answer.cancelled || this.screen === "replaced") {
-      if (auto) return this.dismiss(); // the auto loop looks again when it is due
+      if (auto) { // the auto loop looks again when it is due
+        this.dismiss();
+        return this.next();
+      }
       return this.ask(question, false, true);
     }
     // While everything moves, the words still help but the marks would point at the wrong place.
     const marks = this.screen === "moving" ? [] : answer.marks ?? [];
     this.autoAnswer = auto;
-    if (question === VOICE) this.question = answer.heard ?? "";
+    if (question.startsWith(VOICE)) this.question = answer.heard ?? "";
     this.answeredAt = Date.now();
     this.set({ lastHint: answer.hint ?? "", lastDepth: answer.depth });
     this.noteAll(answer.hint ? [{ hint: answer.hint }] : [], answer.title, answer.scene);
@@ -503,6 +549,7 @@ export class Guide {
     this.show("showing", answer.hint ?? "", marks, answer.seconds, KEEP_SECONDS, answer.lang);
     if (!auto && marks.length && !marks.some((m) => m.step)) this.dropOldMarks(run).catch(console.error);
     if (this.state.hintRead) this.onHintRead(); // it was a short one
+    this.next().catch(console.error);
   };
 
   /** While the coach is thinking, notice that the question is out of date. */
@@ -588,7 +635,10 @@ export class Guide {
       warmUp(this.state.game.name).catch(console.error);
       this.autoTimer = setTimeout(this.autoTick, 3000);
     } else {
-      if (this.asking === "auto") this.dismiss();
+      if (this.asking === "auto") {
+        this.dismiss();
+        this.next().catch(console.error);
+      }
       stopWorker().catch(console.error);
     }
   };
@@ -598,7 +648,7 @@ export class Guide {
     const timer = this.autoTimer;
     try {
       // An answer the player asked for stays until it is closed or times out.
-      if (!this.asking && (this.state.phase === "idle" || this.autoAnswer) && this.worthLooking()) await this.askIfChanged();
+      if (!this.asking && !this.talk && (this.state.phase === "idle" || this.autoAnswer) && this.worthLooking()) await this.askIfChanged();
     } catch (e) {
       console.error("[Skydeck]", e);
     }
@@ -629,7 +679,7 @@ export class Guide {
   private async askIfChanged() {
     const run = this.run;
     const now = await this.look();
-    if (!this.state.auto || this.asking || !this.current(run)) return;
+    if (!this.state.auto || this.asking || this.talk || !this.current(run)) return;
     if (now.error) {
       if (++this.failedLooks < 3) return;
       this.setAuto(false);

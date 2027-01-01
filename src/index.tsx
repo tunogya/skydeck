@@ -201,7 +201,7 @@ const GamePanel: FC<{ state: State }> = ({ state }) => {
           onChange={(o) => guide.save("language", o.data)} />
       </PanelSectionRow>
       <PanelSectionRow>
-        <DropdownItem label="快捷键" description="按一下提问，再按一下取消或清掉圈注，连按两下追问“为什么？”或再多说一点" rgOptions={HOTKEYS.filter((b) => b.data === "none" || b.data !== settings.talk_key)} selectedOption={settings.hotkey}
+        <DropdownItem label="快捷键" description="按一下提问，再按一下清掉圈注；正在分析时按一下，就排队接着问。连按两下追问“为什么？”或再多说一点" rgOptions={HOTKEYS.filter((b) => b.data === "none" || b.data !== settings.talk_key)} selectedOption={settings.hotkey}
           onChange={(o) => guide.save("hotkey", o.data)} />
       </PanelSectionRow>
       <PanelSectionRow>
