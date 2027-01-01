@@ -547,6 +547,43 @@ class Unit(unittest.TestCase):
                 await p._unload()
         asyncio.run(go())
 
+    def test_depth(self):
+        async def go():
+            p = main.Plugin(); await p._main()
+            p.settings = {**main.DEFAULTS}
+            asked = []
+            async def ask(jpeg, text, on_text):
+                asked.append(text)
+                await on_text('{"lang": "en", "hint": "look", "marks": [{"type": "box", "label": "", "x1": 1, "y1": 1, "x2": 50, "y2": 50, "step": 1}]')
+                return json.dumps({"lang": "en", "hint": "look", "notes": "", "marks": [{"type": "box", "label": "", "x1": 1, "y1": 1, "x2": 50, "y2": 50, "step": 1}]})
+            worker = types.SimpleNamespace(ask=ask, interrupt=AsyncMock(), stop=AsyncMock(), alive=lambda: True, left={}, key=("claude",))
+            shot = b"jpeg", 100, 100, bytes(3 * main.THUMB_W * main.THUMB_H)
+            try:
+                with patch.object(main, "capture", return_value=shot), patch.object(p, "_get_worker", return_value=worker):
+                    self.assertEqual((await p.set_setting("depth", "all"))["depth"], "answer")
+                    full = await p.analyze("G")
+                    self.assertEqual((full["depth"], full["marks"][0]["step"]), ("answer", 1))
+                    self.assertFalse([x for x in main.LIMITS.values() if x in asked[-1]])
+                    await p.set_setting("depth", "nudge")
+                    del events[:]
+                    first = await p.analyze("G", run_id=5)
+                    self.assertEqual((first["depth"], first["marks"]), ("nudge", []))
+                    self.assertEqual([e[4] for e in events if e[0] == "partial"], [[]])  # nothing flashes up either
+                    self.assertIn(main.LIMITS["nudge"], asked[-1])
+                    self.assertEqual((await p.analyze("G", "/why"))["depth"], "nudge")
+                    del events[:]
+                    second = await p.analyze("G", "/more")
+                    self.assertFalse([m for e in events if e[0] == "partial" for m in e[4] if "step" in m])
+                    self.assertEqual((second["depth"], len(second["marks"]), "step" in second["marks"][0]), ("point", 1, False))
+                    self.assertIn(main.LIMITS["nudge"], p._question("G", "", 9, 9, "english", "second"))  # the others can't point
+                    self.assertEqual((await p.analyze("G", "/more"))["depth"], "answer")
+                    self.assertIn("full answer", asked[-1])
+                    self.assertEqual((await p.analyze("G"))["depth"], "nudge")  # a new question starts over
+                    self.assertEqual(p._depth("H", "/more"), "nudge")  # about a hint in another game
+            finally:
+                await p._unload()
+        asyncio.run(go())
+
     def test_scene(self):
         self.assertEqual(main.parse_answer('{"hint": "x", "scene": " Act 1:\\n elite "}', 9, 9)["scene"], "Act 1: elite")
         self.assertEqual(main.parse_answer('{"hint": "x", "scene": 3}', 9, 9)["scene"], "")

@@ -18,6 +18,7 @@ Skydeck is a [Decky Loader](https://decky.xyz) plugin. It is not built for one p
 - **Three AIs to choose from**: finds the Claude Code, Codex and Antigravity CLI that are installed and signed in on this Deck. Pick one as your coach.
 - **Several AIs commenting together**: once switched on, every question you ask by hand goes to every AI that is ready. Only the coach draws marks; the others each send a comment on a line of their own, with their icon in front.
 - **Typed questions**: ask something specific from the quick access menu, and the coach answers with the picture in view.
+- **No spoilers**: if you want to work things out yourself, set the hint depth to a light nudge or to pointing only. Tap R5 twice to hear a bit more, up to the full answer.
 - **One-press follow-ups**: after a hint, tap R5 twice to ask “why?”. The quick access menu also has “Is there another way?” (还有别的办法吗？). Only the coach answers.
 - **Automatic guidance**: looks again when the picture has changed and settled, which suits turn-based games. Off by default. Skydeck turns it off when it detects that you switched games or quit.
 - **The language of the game**: comments, labels and notes are in the language on the game's screen. A picture without text keeps the language used so far in this game, or else that of Steam. A typed question is answered in the language you ask in. You can also fix one language in the settings.
@@ -64,7 +65,7 @@ That address always points to the newest version. You can also download `skydeck
 | --- | --- |
 | Hold R5 | Look at the current picture |
 | Tap R5 | Cancel the current analysis and clear the advice and marks. Hold again to ask right away. |
-| Tap R5 twice | Ask “why?” about the last hint, if it is less than 10 minutes old |
+| Tap R5 twice | Ask “why?” about the last hint, or first hear a bit more of it if something was held back, if it is less than 10 minutes old |
 | Skydeck in the quick access menu | Ask a question, switch automatic guidance, reread the last advice, change settings |
 
 The game receives R5 too. If that clashes, choose another button in the settings.
@@ -76,6 +77,7 @@ The menu is in Chinese, so each setting is listed with its name there.
 | Setting | Default | Notes |
 | --- | --- | --- |
 | Coach (主教练) | Claude | Or Codex or Antigravity; only those that are ready are listed |
+| Hint depth (提示深度) | Full answer (直接给答案) | A light nudge (轻微提示) says what to think about, pointing only (只圈出关键) shows where to look; neither says what to do. The other AIs keep to it too |
 | Marks (圈注) | On | Without marks, the comment says everything in words |
 | Comments (弹幕) | On | Without comments you only get marks, except when there is nothing to mark or you typed a question. Marks or comments: one always stays on |
 | Pinned comments (固定弹幕) | Off | Comments stand still near the top until you tap R5, ask again, or two minutes have passed. In automatic guidance they also close when the picture changes |

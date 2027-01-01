@@ -4,7 +4,7 @@ import { FC, useEffect, useRef, useState } from "react";
 import { FaMapSigns } from "react-icons/fa";
 import { version } from "../package.json";
 import { copyText } from "./clipboard";
-import { Coach, CoachId, FOLLOW_UPS, getCoaches, getNotes, guide, NAMES, State, useGuide } from "./guide";
+import { Coach, CoachId, FOLLOW_UPS, followUps, getCoaches, getNotes, guide, NAMES, State, useGuide } from "./guide";
 import { canDrawOverGames, Overlay } from "./Overlay";
 
 const MODELS = [
@@ -18,6 +18,11 @@ const coachStatus = ({ id, name, state, problem }: Coach) =>
     : state === "missing" ? `${name}：未安装`
     : state === "signed_out" ? `${name}：未登录，请在桌面模式的终端运行 ${SIGN_IN[id]}`
     : `${name}：${problem ?? "没有正常响应"}`;
+const DEPTHS = [
+  { data: "answer", label: "直接给答案" },
+  { data: "point", label: "只圈出关键" },
+  { data: "nudge", label: "轻微提示" },
+];
 const EFFORTS = [
   { data: "low", label: "快速" },
   { data: "medium", label: "仔细" },
@@ -110,8 +115,8 @@ const GamePanel: FC<{ state: State }> = ({ state }) => {
         <ButtonItem layout="below" disabled={!question.trim()} onClick={() => guide.askFromMenu(question)}>提问</ButtonItem>
       </PanelSectionRow>
       {lastHint && <PanelSectionRow>{lastHint}{seconds ? `（${seconds} 秒）` : ""}</PanelSectionRow>}
-      {lastHint && Object.entries(FOLLOW_UPS).map(([id, label]) => <PanelSectionRow key={id}>
-        <ButtonItem layout="below" onClick={() => guide.askFromMenu(id)}>{label}</ButtonItem>
+      {lastHint && followUps(state).map((id) => <PanelSectionRow key={id}>
+        <ButtonItem layout="below" onClick={() => guide.askFromMenu(id)}>{FOLLOW_UPS[id]}</ButtonItem>
       </PanelSectionRow>)}
       {lastVoices.map((v) => <PanelSectionRow key={v.coach}>{NAMES[v.coach]}：{v.hint}</PanelSectionRow>)}
       <PanelSectionRow>
@@ -125,6 +130,10 @@ const GamePanel: FC<{ state: State }> = ({ state }) => {
         <DropdownItem label="主教练" rgOptions={coachOptions} selectedOption={settings.coach}
           description={<>{coaches ? coaches.map((c) => <div key={c.id}>{coachStatus(c)}</div>) : "正在检测已安装的 AI…"}</>}
           onChange={(o) => guide.save("coach", o.data)} />
+      </PanelSectionRow>
+      <PanelSectionRow>
+        <DropdownItem label="提示深度" description="想自己思考，就选后两种。看完连按两下快捷键，再多说一点，直到给出答案" rgOptions={DEPTHS} selectedOption={settings.depth}
+          onChange={(o) => guide.save("depth", o.data)} />
       </PanelSectionRow>
       <PanelSectionRow>
         <ToggleField label="圈注" checked={settings.marks} disabled={!settings.captions} onChange={(on) => guide.save("marks", on)}
@@ -168,7 +177,7 @@ const GamePanel: FC<{ state: State }> = ({ state }) => {
         </ButtonItem>
       </PanelSectionRow>}
       <PanelSectionRow>
-        <DropdownItem label="快捷键" description="长按提问，短按取消分析或关闭提示，连按两下追问“为什么？”" rgOptions={HOTKEYS} selectedOption={settings.hotkey}
+        <DropdownItem label="快捷键" description="长按提问，短按取消分析或关闭提示，连按两下追问“为什么？”或再多说一点" rgOptions={HOTKEYS} selectedOption={settings.hotkey}
           onChange={(o) => guide.save("hotkey", o.data)} />
       </PanelSectionRow>
       <PanelSectionRow>

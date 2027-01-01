@@ -19,6 +19,8 @@ export interface Coach {
   state: "ready" | "missing" | "signed_out" | "broken";
   problem?: string; models?: { id: string; name: string }[];
 }
+/** From a light nudge, over pointing at what matters, to the full answer. */
+export type Depth = "nudge" | "point" | "answer";
 export interface Settings {
   coach: CoachId; // who looks at the game and answers; draws the marks
   both: boolean; // the others, if they are ready, add a caption each
@@ -32,13 +34,14 @@ export interface Settings {
   marks: boolean; // circles, boxes and numbers; these or the captions are always on
   captions: boolean;
   pinned: boolean; // captions stand still instead of sliding by
+  depth: Depth; // how much a first answer gives away
   steam_notes: boolean; // write the replies down in the game's Steam notes
   language: string; // to answer in; empty: that of the game
   interval: number;
   goals: Record<string, string>;
 }
 interface Answer {
-  lang?: string; hint?: string; title?: string; scene?: string; marks?: Mark[]; seconds?: number;
+  lang?: string; hint?: string; title?: string; scene?: string; depth?: Depth; marks?: Mark[]; seconds?: number;
   error?: string; busy?: boolean; cancelled?: boolean;
 }
 /** Chosen by the backend to stand out from what is behind the words on the last screenshot. */
@@ -58,6 +61,7 @@ export interface State {
   phase: "idle" | "capturing" | "thinking" | "showing" | "error";
   lang: string; // language code of the hint and the labels; empty for our own texts
   hint: string;
+  lastDepth?: Depth; // of lastHint
   lastHint: string; // stays readable in the quick access menu
   hintRead: boolean; // the hint has slid across the screen, or stood there long enough
   words: boolean; // the hint may be shown; with captions switched off, only when nothing else would be
@@ -85,7 +89,9 @@ export const getCoaches = callable<[], Coach[]>("get_coaches");
 export const getNotes = callable<[game: string], string>("get_notes");
 const clearMemory = callable<[game: string], string>("clear_notes");
 /** One press instead of typing; the backend knows them by these names. */
-export const FOLLOW_UPS: Record<string, string> = { "/why": "为什么？", "/other": "还有别的办法吗？" };
+export const FOLLOW_UPS: Record<string, string> = { "/more": "再多说一点", "/why": "为什么？", "/other": "还有别的办法吗？" };
+/** Those that fit the last hint, the one for two taps first: more of it as long as something is held back, then why. */
+export const followUps = ({ lastDepth }: State) => Object.keys(FOLLOW_UPS).filter((id) => id !== "/more" || (lastDepth ?? "answer") !== "answer");
 const LANE: Lane = { text: "#ffffff", edge: "#1c0f0a", crab: "#d97757", logo: "#ffffff" };
 const warmUp = callable<[game: string], Answer>("warm_up");
 const stopWorker = callable<[], void>("stop_worker");
@@ -268,7 +274,7 @@ export class Guide {
     // A tap that stops an analysis is no first half: the last hint is not the one the player was waiting for.
     this.lastTap = twice || this.asking ? 0 : now;
     if (this.asking || this.state.phase !== "idle") this.dismiss();
-    if (twice && this.state.lastHint && now - this.answeredAt < ASK_ON_MS) this.ask("/why");
+    if (twice && this.state.lastHint && now - this.answeredAt < ASK_ON_MS) this.ask(followUps(this.state)[0]);
   };
 
   async save<K extends keyof Settings>(key: K, value: Settings[K]) {
@@ -313,7 +319,7 @@ export class Guide {
     this.unnoted = [];
     // Our own drawing must be gone before the screenshot is taken.
     const wasVisible = this.state.phase !== "idle";
-    const words = this.state.settings?.captions !== false || !!question.trim();
+    const words = this.state.settings?.captions !== false || !!question.trim() || (this.state.settings?.depth ?? "answer") !== "answer";
     this.set({ phase: "capturing", run, hintRead: false, words, hint: "", marks: [], others: [], voices: [], lastVoices: [] });
     if (wasVisible) await sleep(200);
     let answer: Answer;
@@ -348,7 +354,7 @@ export class Guide {
     const marks = this.screen === "moving" ? [] : answer.marks ?? [];
     this.autoAnswer = auto;
     this.answeredAt = Date.now();
-    this.set({ lastHint: answer.hint ?? "" });
+    this.set({ lastHint: answer.hint ?? "", lastDepth: answer.depth });
     this.noteAll(answer.hint ? [{ hint: answer.hint }] : [], answer.title, answer.scene);
     if (!this.state.words) {
       if (marks.length || auto) this.set({ hintRead: true });

@@ -338,3 +338,21 @@ test("two quick taps ask why, but not after a cancelled analysis or a long time"
   await taps(11 * 60_000, 200);
   assert.equal(requests.length, 2);
 });
+
+test("two taps give away a bit more until the answer is out, then ask why", async t => {
+  const { guide, requests, events } = setup(t, { get_settings: async () => ({ captions: false, depth: "nudge" }) });
+  await nextTurn();
+  const ids = [];
+  events.button("hold");
+  for (const depth of ["nudge", "point", "answer"]) {
+    await nextTurn();
+    requests.at(-1).resolve({ hint: depth, depth });
+    await nextTurn();
+    assert.equal(guide.state.words, true); // a nudge is words, also with the captions off
+    t.mock.timers.tick(1000); events.button("tap");
+    t.mock.timers.tick(200); events.button("tap");
+    await nextTurn();
+    ids.push(requests.at(-1).question);
+  }
+  assert.deepEqual(ids, ["/more", "/more", "/why"]);
+});
