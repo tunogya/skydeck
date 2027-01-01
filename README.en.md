@@ -31,16 +31,14 @@ The interface and the advice are in Simplified Chinese only for now.
 
 ## Install
 
-There is no ready-made package yet, so build one (needs Node.js and Python 3):
+1. In Decky's settings, turn on Developer mode on the General page.
+2. On the Developer page, find the option to install a plugin from a URL and enter:
 
-```bash
-git clone https://github.com/tunogya/skydeck
-cd skydeck
-npm ci --legacy-peer-deps
-./package.sh
-```
+   ```
+   https://github.com/tunogya/skydeck/releases/latest/download/skydeck.zip
+   ```
 
-Copy `out/skydeck.zip` to the Deck. In Decky's settings, open the Developer page and choose **Install plugin from ZIP file**.
+That address always points to the newest version. You can also download `skydeck.zip` from [Releases](https://github.com/tunogya/skydeck/releases), copy it to the Deck and choose **Install plugin from ZIP file**. Repeat the same steps to update.
 
 ## Controls
 
@@ -70,6 +68,7 @@ You can also change the model, thinking effort, automatic interval and the crab'
 ## Development
 
 ```bash
+npm ci --legacy-peer-deps
 npm test          # unit tests; LIVE=1 npm test really calls Claude
 ./package.sh      # build and pack into out/
 ```
@@ -80,6 +79,16 @@ npm test          # unit tests; LIVE=1 npm test really calls Claude
 - `src/index.tsx`: the quick access menu
 
 Issues and pull requests are welcome. Please keep improvements general: no modes for a single game.
+
+### Versions and releases
+
+The version lives in `package.json` as `major.minor.patch`; its tag looks like `v0.2.0`.
+
+- **Patch** (0.2.0 → 0.2.1): fixes and small adjustments, used the same way.
+- **Minor** (0.2.1 → 0.3.0): new features, or a clear change in use or looks.
+- **Major**: 1.0.0 once it is stable for everyday use; after that, only when old settings or ways of using it stop working.
+
+To release, run `npm version minor --no-git-tag-version` (or `patch`, `major`) in a pull request. Once it is merged into `main`, GitHub Actions tests, packs, tags and publishes the release. Merges that leave the version alone publish nothing. Published versions are never replaced; a problem is fixed in the next patch.
 
 ## License and credits
 
