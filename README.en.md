@@ -93,7 +93,7 @@ The menu is in Chinese, so each setting is listed with its name there.
 ## Privacy and usage
 
 - Each look sends **one screenshot** to the current coach: Claude (Anthropic), Codex (OpenAI) or Antigravity (Google). Any chat or names on the screen go with it.
-- The text sent along is the name of the game, your question, this game's goal and notes, the previous hint, and the languages of Steam and of this game.
+- The text sent along is the name of the game, your question, this game's goal and the AI's memory of it, the previous hint, the title of the Steam note in use, and the languages of Steam and of this game.
 - With several AIs commenting together, questions you ask by hand go to all that are ready, and each uses its own allowance. Automatic guidance asks the coach alone.
 - What these companies do with what they receive depends on their terms and the settings of your account. For example, whether Google uses what Antigravity is sent to improve its products depends on the telemetry setting in Antigravity.
 - The AIs can only look and answer. They cannot run commands or read or write files.
