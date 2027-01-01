@@ -733,6 +733,30 @@ class Unit(unittest.TestCase):
         got = asyncio.run(go())
         self.assertEqual((got["interval"], got["model"], got["effort"], got["coach"], "x" in got), (20, main.MODELS[0], "low", "claude", False))
 
+    def test_settings_of_one_game(self):
+        """They start as what is in force, change alone, and are gone once the player drops them."""
+        async def go():
+            p = main.Plugin(); p.settings = dict(main.DEFAULTS); stops = []
+            async def stop_worker(): stops.append(1)
+            p.stop_worker = stop_worker
+            await p.set_setting("depth", "point", "A")  # no game has its own yet
+            await p.set_setting("own", True, "A"); await p.set_setting("own", True, "")
+            await p.set_setting("games", {"B": {"coach": "evil"}}, "A")
+            self.assertEqual((list(p.settings["games"]), len(stops)), (["A"], 1))
+            await p.set_setting("coach", "codex", "A"); await p.set_setting("effort", "evil", "A")
+            await p.set_setting("marks", False, "A"); await p.set_setting("captions", False, "A")  # one of them stays
+            await p.set_setting("captions", False, "B")  # for all the others
+            await p.set_setting("depth", "nudge", "B"); await p.set_setting("interval", 60, "A")
+            def of(game): s = p._for(game); return s["coach"], s["depth"], s["marks"], s["captions"], s["interval"]
+            self.assertEqual(of("A"), ("codex", "point", False, True, 60))
+            self.assertEqual(of("B"), ("claude", "nudge", True, False, 60))
+            self.assertEqual(p._depth("A", ""), "point")
+            p.settings = {**main.DEFAULTS, **p._load()}  # after a restart
+            self.assertEqual(of("A"), ("codex", "point", False, True, 60))
+            await p.set_setting("own", False, "A")
+            self.assertEqual(of("A"), of("B"))
+        asyncio.run(go())
+
 
 @unittest.skipUnless(os.environ.get("LIVE"), "set LIVE=1 to ask the real Claude, LIVE=codex or LIVE=antigravity for the others (uses your plan)")
 class Live(unittest.TestCase):

@@ -85,6 +85,7 @@ const GamePanel: FC<{ state: State }> = ({ state }) => {
   useEffect(() => { getNotes(game).then(setNotes).catch(console.error); }, [game, lastHint]);
   if (!settings) return <PanelSection title="正在加载…" />;
 
+  const own = !!settings.games?.[game];
   // The coach in use stays on the list even when something is wrong with it.
   const coachOptions = (coaches ?? [{ id: settings.coach, name: NAMES[settings.coach], state: "ready" } as Coach])
     .filter((c) => c.state === "ready" || c.id === settings.coach).map((c) => ({ data: c.id, label: c.name }));
@@ -125,11 +126,20 @@ const GamePanel: FC<{ state: State }> = ({ state }) => {
       </PanelSectionRow>
     </PanelSection>
 
-    <PanelSection title="设置">
+    <PanelSection title="指导方式">
+      {game && <PanelSectionRow>
+        <ToggleField label="这个游戏单独设置" checked={own} onChange={(on) => guide.save("own", on)}
+          description={own ? "下面这一组只用于这个游戏。关闭后改回通用的，单独的设置会清掉" : "打开后，下面这一组可以只为这个游戏修改"} />
+      </PanelSectionRow>}
       <PanelSectionRow>
         <DropdownItem label="主教练" rgOptions={coachOptions} selectedOption={settings.coach}
           description={<>{coaches ? coaches.map((c) => <div key={c.id}>{coachStatus(c)}</div>) : "正在检测已安装的 AI…"}</>}
           onChange={(o) => guide.save("coach", o.data)} />
+      </PanelSectionRow>
+      {inUse.map(modelOf)}
+      <PanelSectionRow>
+        <DropdownItem label="思考强度" description="需要算数或规划时调高，会更慢、更耗用量" rgOptions={EFFORTS} selectedOption={settings.effort}
+          onChange={(o) => guide.save("effort", o.data)} />
       </PanelSectionRow>
       <PanelSectionRow>
         <DropdownItem label="提示深度" description="想自己思考，就选后两种。看完连按两下快捷键，再多说一点，直到给出答案" rgOptions={DEPTHS} selectedOption={settings.depth}
@@ -147,6 +157,29 @@ const GamePanel: FC<{ state: State }> = ({ state }) => {
         <ToggleField label="固定弹幕" description="弹幕停在画面上方不滑动，按一下快捷键关闭，最多停两分钟"
           checked={settings.pinned} onChange={(on) => guide.save("pinned", on)} />
       </PanelSectionRow>
+      {others.length > 0 && settings.captions && <PanelSectionRow>
+        <ToggleField label="多个 AI 一起发弹幕" checked={settings.both} onChange={(on) => guide.save("both", on)}
+          description={<>
+            <div>手动提问时，所有可用的 AI 都会回答，各自消耗用量。圈注只由主教练画</div>
+            {settings.both && others.map((c) => problems[c.id] && <div key={c.id}>上次没发出来：{problems[c.id]}</div>)}
+          </>} />
+      </PanelSectionRow>}
+    </PanelSection>
+
+    {game && <PanelSection title="这个游戏">
+      <PanelSectionRow>
+        <TextField label="我在这个游戏里的目标" value={goal ?? settings.goals[game] ?? ""}
+          onChange={(e) => setGoal(e.target.value)}
+          onBlur={() => goal !== undefined && guide.save("goals", { ...settings.goals, [game]: goal })} />
+      </PanelSectionRow>
+      {notes && <PanelSectionRow>
+        <ButtonItem layout="below" description="主教练记下的牌组、任务等要点。开新的一局，或者它记错了，可以清空。之后的回复会写进一条新的 Steam 笔记" onClick={() => guide.clearMemory().then(setNotes)}>
+          清空 AI 对这个游戏的记忆
+        </ButtonItem>
+      </PanelSectionRow>}
+    </PanelSection>}
+
+    <PanelSection title="通用设置">
       <PanelSectionRow>
         <ToggleField label="回复写进 Steam 笔记" checked={settings.steam_notes} onChange={(on) => guide.save("steam_notes", on)}
           description={<>
@@ -158,24 +191,6 @@ const GamePanel: FC<{ state: State }> = ({ state }) => {
         <DropdownItem label="回答语言" description="弹幕、标签和笔记用的语言" rgOptions={LANGUAGES} selectedOption={settings.language}
           onChange={(o) => guide.save("language", o.data)} />
       </PanelSectionRow>
-      {others.length > 0 && settings.captions && <PanelSectionRow>
-        <ToggleField label="多个 AI 一起发弹幕" checked={settings.both} onChange={(on) => guide.save("both", on)}
-          description={<>
-            <div>手动提问时，所有可用的 AI 都会回答，各自消耗用量。圈注只由主教练画</div>
-            {settings.both && others.map((c) => problems[c.id] && <div key={c.id}>上次没发出来：{problems[c.id]}</div>)}
-          </>} />
-      </PanelSectionRow>}
-      {inUse.map(modelOf)}
-      {game && <PanelSectionRow>
-        <TextField label="我在这个游戏里的目标" value={goal ?? settings.goals[game] ?? ""}
-          onChange={(e) => setGoal(e.target.value)}
-          onBlur={() => goal !== undefined && guide.save("goals", { ...settings.goals, [game]: goal })} />
-      </PanelSectionRow>}
-      {notes && <PanelSectionRow>
-        <ButtonItem layout="below" description="主教练记下的牌组、任务等要点。开新的一局，或者它记错了，可以清空。之后的回复会写进一条新的 Steam 笔记" onClick={() => guide.clearMemory().then(setNotes)}>
-          清空 AI 对这个游戏的记忆
-        </ButtonItem>
-      </PanelSectionRow>}
       <PanelSectionRow>
         <DropdownItem label="快捷键" description="按一下提问，再按一下取消或关闭，连按两下追问“为什么？”或再多说一点" rgOptions={HOTKEYS} selectedOption={settings.hotkey}
           onChange={(o) => guide.save("hotkey", o.data)} />
@@ -187,10 +202,6 @@ const GamePanel: FC<{ state: State }> = ({ state }) => {
       <PanelSectionRow>
         <ToggleField label="一直显示 Agent" description="关闭后只在工作时出现。常驻可能略微增加耗电"
           checked={settings.crab_idle} onChange={(on) => guide.save("crab_idle", on)} />
-      </PanelSectionRow>
-      <PanelSectionRow>
-        <DropdownItem label="思考强度" description="需要算数或规划时调高，会更慢、更耗用量" rgOptions={EFFORTS} selectedOption={settings.effort}
-          onChange={(o) => guide.save("effort", o.data)} />
       </PanelSectionRow>
       <PanelSectionRow>
         <SliderField label="自动指导间隔" description="两次自动分析之间至少隔这么久" value={settings.interval} min={10} max={120} step={10} showValue valueSuffix=" 秒"
