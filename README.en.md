@@ -39,7 +39,7 @@ The interface and the advice are in Simplified Chinese only for now.
    https://github.com/tunogya/skydeck/releases/latest/download/skydeck.zip
    ```
 
-That address always points to the newest version. You can also download `skydeck.zip` from [Releases](https://github.com/tunogya/skydeck/releases), copy it to the Deck and choose **Install plugin from ZIP file**. Repeat the same steps to update.
+That address always points to the newest version. You can also download `skydeck.zip` from [Releases](https://github.com/tunogya/skydeck/releases), copy it to the Deck and choose **Install plugin from ZIP file**. Repeat the same steps to update; the bottom of the Skydeck menu shows the current version and has a button that copies the address.
 
 ## Controls
 
