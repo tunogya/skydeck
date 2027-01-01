@@ -4,7 +4,7 @@ import { FC, useEffect, useRef, useState } from "react";
 import { FaMapSigns } from "react-icons/fa";
 import { version } from "../package.json";
 import { copyText } from "./clipboard";
-import { clearNotes, Coach, CoachId, FOLLOW_UPS, getCoaches, getNotes, guide, NAMES, State, useGuide } from "./guide";
+import { Coach, CoachId, FOLLOW_UPS, getCoaches, getNotes, guide, NAMES, State, useGuide } from "./guide";
 import { canDrawOverGames, Overlay } from "./Overlay";
 
 const MODELS = [
@@ -141,7 +141,7 @@ const GamePanel: FC<{ state: State }> = ({ state }) => {
       <PanelSectionRow>
         <ToggleField label="回复写进 Steam 笔记" checked={settings.steam_notes} onChange={(on) => guide.save("steam_notes", on)}
           description={<>
-            <div>每个游戏一条名为 Skydeck 的笔记，同一场景的问答接着写在一起，会随 Steam 云同步</div>
+            <div>同一局或同一章的问答写在一条笔记里，标题由主教练取，会随 Steam 云同步</div>
             {settings.steam_notes && notesFailed && <div>上次没写进去，可能是这个 Steam 版本不支持</div>}
           </>} />
       </PanelSectionRow>
@@ -163,12 +163,12 @@ const GamePanel: FC<{ state: State }> = ({ state }) => {
           onBlur={() => goal !== undefined && guide.save("goals", { ...settings.goals, [game]: goal })} />
       </PanelSectionRow>}
       {notes && <PanelSectionRow>
-        <ButtonItem layout="below" description="主教练记下的牌组、任务等要点。开新的一局，或者它记错了，可以清空" onClick={() => clearNotes(game).then(setNotes)}>
+        <ButtonItem layout="below" description="主教练记下的牌组、任务等要点。开新的一局，或者它记错了，可以清空。之后的回复会写进一条新的 Steam 笔记" onClick={() => guide.clearMemory().then(setNotes)}>
           清空 AI 对这个游戏的记忆
         </ButtonItem>
       </PanelSectionRow>}
       <PanelSectionRow>
-        <DropdownItem label="快捷键" description="长按提问，短按取消分析或关闭提示" rgOptions={HOTKEYS} selectedOption={settings.hotkey}
+        <DropdownItem label="快捷键" description="长按提问，短按取消分析或关闭提示，连按两下追问“为什么？”" rgOptions={HOTKEYS} selectedOption={settings.hotkey}
           onChange={(o) => guide.save("hotkey", o.data)} />
       </PanelSectionRow>
       <PanelSectionRow>

@@ -295,7 +295,7 @@ class Unit(unittest.TestCase):
             self.assertIs(main.AntigravityWorker("", "low", "", role).square, square)
             self.assertIs(main.AntigravityWorker("claude-x", "low", "", role).square, False)
         self.assertIn("box_2d", main.GEMINI_PROMPTS["marks"]); self.assertIn("captions off", main.GEMINI_PROMPTS["marks"])
-        self.assertEqual(main.SCHEMAS["words"]["required"], ["lang", "hint", "notes", "scene"])
+        self.assertEqual(main.SCHEMAS["words"]["required"], ["lang", "hint", "notes", "title", "scene"])
         self.assertEqual(main.parse_answer('{"hint":"x","marks":[{"type":"box","x1":1,"y1":1,"x2":9,"y2":9}]}', 10, 10, with_marks=False)["marks"], [])
 
         async def fake_capture():
@@ -553,7 +553,9 @@ class Unit(unittest.TestCase):
         async def go():
             p = main.Plugin(); await p._main()
             try:
-                p.scene = ("G", "Shop", main.time.monotonic())
+                p.scene, p.note_title = ("G", "Shop", main.time.monotonic()), "Silent, act 2"
+                self.assertIn("The title so far: Silent, act 2", p._question("G", "", 9, 9, "english"))
+                self.assertNotIn("Silent", p._question("G", "", 9, 9, "english", "second"))
                 self.assertIn("The scene so far: Shop", p._question("G", "", 9, 9, "english"))
                 self.assertNotIn("Shop", p._question("G", "", 9, 9, "english", "second"))
                 self.assertNotIn("Shop", p._question("H", "", 9, 9, "english"))

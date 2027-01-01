@@ -12,12 +12,12 @@ const compile = name => ts.transpileModule(readFileSync(new URL(`../src/${name}.
 const outputText = compile("guide"), notesText = compile("steamNotes");
 
 function setup(t, overrides = {}) {
-  t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+  t.mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"], now: 1e12 });
   const router = { MainRunningApp: { appid: 1, display_name: "Game" } };
   const requests = [], cancelled = [], events = {}, noted = [];
   const rpc = {
     get_settings: async () => ({ captions: true }),
-    analyze: (game, question, auto, run) => new Promise(resolve => requests.push({ game, question, auto, run, resolve })),
+    analyze: (game, question, auto, run, language, title) => new Promise(resolve => requests.push({ game, question, auto, run, title, resolve })),
     cancel: async run => cancelled.push(run),
     warm_up: async () => {},
     stop_worker: async () => {},
@@ -32,12 +32,12 @@ function setup(t, overrides = {}) {
     },
     "@decky/ui": { Router: router, Navigation: { CloseSideMenus() {} } },
     react: {},
-    "./steamNotes": { noteReplies: async (game, replies, scene, question) => { noted.push([game.name, replies.map(r => `${r.who ?? "coach"}: ${r.hint}`), scene, question]); } },
+    "./steamNotes": { startNewNote() {}, noteTitle: async () => "Ironclad", noteReplies: async (game, replies, title, scene, question) => { noted.push([game.name, replies.map(r => `${r.who ?? "coach"}: ${r.hint}`), title, scene, question]); } },
   };
   const exports = {};
   runInNewContext(outputText, {
     exports, require: name => modules[name], console, setTimeout, clearTimeout, setInterval, clearInterval,
-    SteamClient: { Settings: { GetCurrentLanguage: async () => "english" } },
+    Date, SteamClient: { Settings: { GetCurrentLanguage: async () => "english" } },
   });
   const guide = exports.guide;
   guide.start();
@@ -181,10 +181,11 @@ test("the replies of every AI go to the Steam notes, unless switched off or dism
   events.second(requests[0].run, "codex", "en", "half", false, "");
   events.second(requests[0].run, "codex", "en", "half of it", true, "");
   assert.equal(noted.length, 0); // the coach has yet to name the scene
-  requests[0].resolve({ hint: "because", scene: "Shop" });
+  assert.equal(requests[0].title, "Ironclad");
+  requests[0].resolve({ hint: "because", title: "Silent", scene: "Shop" });
   await first;
   events.second(requests[0].run, "antigravity", "en", "late", true, "");
-  assert.equal(JSON.stringify(noted), JSON.stringify([["Game", ["coach: because", "Codex: half of it"], "Shop", "why?"], ["Game", ["Antigravity: late"], "", ""]]));
+  assert.equal(JSON.stringify(noted), JSON.stringify([["Game", ["coach: because", "Codex: half of it"], "Silent", "Shop", "why?"], ["Game", ["Antigravity: late"], "", "", ""]]));
   const dismissed = guide.ask();
   t.mock.timers.tick(200); // our drawing leaves the screen first
   await nextTurn();
@@ -217,7 +218,7 @@ function steam(notes, { found = true, result = 1 } = {}) {
   class Store extends Base { static Get() { return new Store(); } SyncFromServer() {} }
   const client = { setQueryData: (key, update) => cached.set(key.join("/"), update(cached.get(key.join("/")))) };
   const exports = {};
-  runInNewContext(notesText, { exports, console, document: { getElementById: () => ({}) }, require: () => ({
+  runInNewContext(notesText, { exports, console, Date, document: { getElementById: () => ({}) }, require: () => ({
     findVar: filter => found ? [null, {}, class { static Get() {} }, Store].find(filter) : undefined,
     getReactRoot: () => ({ memoizedProps: { client } }), findInReactTree: (node, filter) => filter(node) ? node : undefined,
   }) });
@@ -233,10 +234,10 @@ test("one note reads on within a scene and leaves the player's notes alone", asy
   cached.set("GameNotes/NotesByAppID/7", [own, draft]); // Steam keeps what is not saved yet only here
   const game = { id: 7, name: "Game", shortcut: false };
   await Promise.all([
-    noteReplies(game, [{ hint: "play [A]\nthen \\B" }, { who: "Codex", hint: "agreed" }], "Elite"),
-    noteReplies(game, [{ hint: "it hits hard" }], "Elite", "why [now]?"),
+    noteReplies(game, [{ hint: "play [A]\nthen \\B" }, { who: "Codex", hint: "agreed" }], "", "Elite"),
+    noteReplies(game, [{ hint: "it hits hard" }], "", "Elite", "why [now]?"),
     noteReplies(game, [{ who: "Antigravity", hint: "late" }]),
-    noteReplies(game, [{ hint: "buy it" }], "Shop"),
+    noteReplies(game, [{ hint: "buy it" }], "", "Shop"),
   ]);
   const notes = read();
   assert.equal(notes.length, 2);
@@ -244,18 +245,18 @@ test("one note reads on within a scene and leaves the player's notes alone", asy
   assert.equal(notes[1].title, "Skydeck");
   assert.equal(text(notes[1].content), "[b]TIME · Shop[/b]\nbuy it\n[b]TIME · Elite[/b]\nplay \\[A]\nthen \\\\B\nCodex: agreed\n[i]why \\[now]?[/i]\nit hits hard\nAntigravity: late\n");
   assert.ok(saved.flat().every(n => !("not_persisted" in n)));
-  assert.deepEqual(Array.from(cached.get("GameNotes/NotesByAppID/7"), n => n.id), ["abc", "new", "skydeck"]);
+  assert.deepEqual(Array.from(cached.get("GameNotes/NotesByAppID/7"), n => n.id.slice(0, 7)), ["abc", "new", "skydeck"]);
 });
 
 test("the Steam note keeps to its size, also of a game that is not from Steam", async () => {
   const { noteReplies, notes: read } = steam([]);
   const game = { id: 3e9, name: " My Game ", shortcut: true };
-  for (let i = 0; i < 25; i++) await noteReplies(game, [{ hint: `reply ${i}.` }], `scene ${i}`);
+  for (let i = 0; i < 25; i++) await noteReplies(game, [{ hint: `reply ${i}.` }], "", `scene ${i}`);
   const notes = read();
   assert.equal(notes[0].shortcut_name, "My Game");
   const scenes = () => read()[0].content.split("[b]").length - 1;
   assert.equal(scenes(), 20);
-  for (let i = 0; i < 100; i++) await noteReplies(game, [{ hint: "x".repeat(300) }], "long fight");
+  for (let i = 0; i < 100; i++) await noteReplies(game, [{ hint: "x".repeat(300) }], "", "long fight");
   assert.ok(read()[0].content.length <= 20000 && scenes() > 1);
 });
 
@@ -277,6 +278,63 @@ test("a follow-up button sends its name and is noted in words", async t => {
   assert.equal(requests[0].question, "/why");
   requests[0].resolve({ hint: "since it hits hard", scene: "Elite" });
   await asked;
-  assert.equal(noted[0][3], "为什么？");
+  assert.equal(noted[0][4], "为什么？");
   assert.equal(guide.state.words, true); // an answer in words, also with the captions off
+});
+
+test("a Steam note lasts as long as its title, and the player may rename it", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: 1e12 });
+  const ours = { id: "skydeck", appid: 7, title: "Skydeck", content: "", time_modified: 1 };
+  const { noteReplies, noteTitle, startNewNote, notes: read } = steam([{ id: "a", title: "Mine", content: "", time_modified: 9 }, ours]);
+  const game = { id: 7, name: "Game", shortcut: false };
+  const say = (title, hint) => { t.mock.timers.tick(1000); return noteReplies(game, [{ hint }], title); };
+  const list = () => Array.from(read(), n => `${n.title}: ${(n.content.match(/\[p\]\w+/g) ?? []).map(x => x.slice(3)).join(" ")}`);
+  assert.equal(await noteTitle(game), ""); // a title of the past that says nothing
+  await say("Ironclad", "one");
+  assert.equal(await noteTitle(game), "Ironclad");
+  await say("Ironclad", "two");
+  await say("", "three");
+  assert.deepEqual(list(), ["Mine: ", "Ironclad: one two three"]);
+  read()[1].title = "My run";
+  await say("Ironclad", "four");
+  assert.equal(await noteTitle(game), "My run");
+  await say("Silent", "five");
+  assert.deepEqual(list(), ["Mine: ", "My run: one two three four", "Silent: five"]);
+  startNewNote(game);
+  await say("Silent", "six");
+  assert.deepEqual(list().slice(2), ["Silent: five", "Silent: six"]);
+  const again = steam(read()); // after a restart
+  assert.equal(await again.noteTitle(game), "Silent");
+  await again.noteReplies(game, [{ hint: "seven" }], "Silent");
+  assert.equal(again.notes().length, 4);
+  assert.match(again.notes()[3].content, /seven.*six/);
+  await again.noteReplies(game, [{ hint: "x" }], "Silent");
+  again.notes().pop(); // the player deletes it
+  await again.noteReplies(game, [{ hint: "eight" }], "Silent");
+  assert.equal(again.notes().length, 4);
+});
+
+test("two quick taps ask why, but not after a cancelled analysis or a long time", async t => {
+  const { guide, requests, events } = setup(t);
+  const taps = async (...gaps) => {
+    for (const gap of gaps) { t.mock.timers.tick(gap); events.button("tap"); }
+    t.mock.timers.tick(200);
+    await nextTurn();
+  };
+  await taps(1000, 200);
+  assert.equal(requests.length, 0); // nothing to ask about yet
+  events.button("hold");
+  await nextTurn();
+  requests[0].resolve({ hint: "defend" });
+  await nextTurn();
+  await taps(1000, 900);
+  assert.equal(requests.length, 1); // too slow
+  await taps(1000, 200);
+  assert.equal(requests[1].question, "/why");
+  await taps(1000, 200); // the first one stops that analysis
+  assert.equal(requests.length, 2);
+  requests[1].resolve({ cancelled: true });
+  await nextTurn();
+  await taps(11 * 60_000, 200);
+  assert.equal(requests.length, 2);
 });
