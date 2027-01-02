@@ -1,9 +1,9 @@
 import { addEventListener, removeEventListener } from "@decky/api";
 import * as DeckyUI from "@decky/ui";
-import { CSSProperties, FC, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { CSSProperties, FC, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { hintFont, isRightToLeft, loadHintFont, neededFonts, } from "./font";
 import { Area, CoachId, guide, Lane, Left, Mark, useGuide } from "./guide";
-import { sketch } from "./sketch";
+import { EDGE_WIDTH, sketch, Stroke } from "./sketch";
 import { DOT, microphoneWave, waveHeights } from "./wave";
 
 // Steam's own hook that keeps its UI layer composited over the running game.
@@ -36,7 +36,7 @@ const Tick: FC = () => {
 };
 
 const YELLOW = "#ffd23f"; // for marks that come without a colour
-const EDGE = "rgba(0,0,0,.75)";
+const EDGE = "rgba(0,0,0,.6)";
 const pct = (v: number) => `${v * 100}%`;
 const clamp = (v: number, lo: number, hi: number) => Math.min(Math.max(v, lo), hi);
 
@@ -273,27 +273,64 @@ const Step: FC<{ x: number; y: number; step: number; color: string }> = ({ x, y,
 
 const SCREEN = [1280, 800]; // what the lines are made for; other screens stretch them
 
-const Shape: FC<{ mark: Mark; lang: string }> = ({ lang, mark: { type, label, x1, y1, x2, y2, step, color = YELLOW } }) => {
+/** One after the other, each stroke appears along the way the pen went, which takes the game a few frames. Then it stands still. */
+const Strokes: FC<{ strokes: Stroke[]; width: number; height: number; color: string }> = ({ strokes, width, height, color }) => {
+  const svg = useRef<SVGSVGElement>(null);
+  const [id] = useState(() => `skydeck-${Math.random().toString(36).slice(2)}`);
+  const [drawn, setDrawn] = useState(false);
+  useLayoutEffect(() => {
+    setDrawn(false);
+    let delay = 0;
+    const running = Array.from(svg.current?.querySelectorAll("mask path") ?? [], (path, i) => {
+      const one = path.animate([{ strokeDashoffset: 1 }, { strokeDashoffset: 0 }], { duration: strokes[i].ms, delay, easing: "ease-out", fill: "backwards" });
+      delay += strokes[i].ms;
+      return one;
+    });
+    const last = running[running.length - 1];
+    if (last) last.onfinish = () => setDrawn(true);
+    return () => running.forEach((one) => one.cancel());
+  }, [strokes]);
+  const mask = (i: number) => drawn ? undefined : `url(#${id}-${i})`;
+  return (
+    <svg ref={svg} width="100%" height="100%" viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" style={{ display: "block", overflow: "visible" }}>
+      {!drawn && strokes.map(({ spine }, i) => (
+        <mask key={i} id={`${id}-${i}`} maskUnits="userSpaceOnUse" x={-300} y={-300} width={width + 600} height={height + 600}>
+          <path d={spine} pathLength={1} fill="none" stroke="#fff" strokeWidth="16" strokeLinejoin="round" strokeDasharray="1 1" />
+        </mask>
+      ))}
+      {/* the edges first, so that none crosses a line */}
+      {strokes.map(({ shape }, i) => <path key={`e${i}`} d={shape} mask={mask(i)} fill="none" stroke={EDGE} strokeWidth={2 * EDGE_WIDTH} strokeLinejoin="round" />)}
+      {strokes.map(({ shape }, i) => <path key={`f${i}`} d={shape} mask={mask(i)} fill={color} />)}
+    </svg>
+  );
+};
+
+const Shape: FC<{ mark: Mark; lang: string }> = ({ lang, mark: { type, label, x1, y1, x2, y2, points, mood, step, color = YELLOW } }) => {
   const [width, height] = [Math.max((x2 - x1) * SCREEN[0], 1), Math.max((y2 - y1) * SCREEN[1], 1)];
-  const paths = useMemo(() => sketch(type, width, height, Math.round(x1 * 1e3) * 1009 + Math.round(y1 * 1e3)), [type, x1, y1, width, height]);
-  const around = type === "circle" || type === "box", outside = around || type === "underline";
+  const above = y1 > 0.1;
+  const strokes = useMemo(() => sketch({
+    kind: type, width, height, mood, above, seed: Math.round(x1 * 1e3) * 1009 + Math.round(y1 * 1e3),
+    points: points?.map(([x, y]) => [(x - x1) * SCREEN[0], (y - y1) * SCREEN[1]]),
+  }), [type, x1, y1, width, height, mood, JSON.stringify(points)]);
+  const outside = type === "circle" || type === "box" || type === "underline";
+  const [startX, startY] = points ? [points[0][0] - 0.03, points[0][1] - 0.045] : [x1 - 0.008, y1 - 0.012];
+  const under = (mood === "alarm") === above; // the label keeps out of the way of the three strokes
   return <>
-    {/* An arrow or a cross covers what is under it, so it counts as our own drawing. Lines around or below a thing do not: the thing is looked at. */}
-    <div className={outside ? undefined : INK}
+    {/* An arrow or a cross covers what is under it, so it counts as our own drawing. Lines around or below a thing do not: the
+      * thing is looked at. A drag or a route counts only where the pen went. */}
+    <div className={outside || points ? undefined : INK}
       style={{ position: "absolute", left: pct(x1), top: pct(type === "underline" ? Math.min(y1, 0.96 - (y2 - y1)) : y1), width: pct(x2 - x1), height: pct(y2 - y1) }}>
-      <svg width="100%" height="100%" viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" style={{ display: "block", overflow: "visible" }}>
-        {/* the edges first, so that none crosses a line */}
-        {paths.map((d, i) => <path key={i} d={d} fill="none" stroke={EDGE} strokeWidth="3" strokeLinejoin="round" />)}
-        {paths.map((d, i) => <path key={`f${i}`} d={d} fill={color} stroke={color} strokeWidth="0.5" strokeLinejoin="round" />)}
-      </svg>
+      <Strokes strokes={strokes} width={width} height={height} color={color} />
+      {points && strokes.flatMap((stroke, n) => stroke.points.map(([x, y], i) =>
+        <div key={`${n} ${i}`} className={INK} style={{ position: "absolute", left: pct(x / width), top: pct(y / height), width: 12, height: 12, margin: -6 }} />))}
     </div>
-    {label && <Label x={(x1 + x2) / 2} y={y1 > 0.08 ? y1 - 0.06 : y2 + 0.02} text={label} lang={lang} color={color} />}
-    {step && <Step x={x1 - 0.008} y={y1 - 0.012} step={step} color={color} />}
+    {label && <Label x={(x1 + x2) / 2} y={under ? y2 + 0.025 : y1 - 0.065} text={label} lang={lang} color={color} />}
+    {step && <Step x={startX} y={startY} step={step} color={color} />}
   </>;
 };
 
 export const Overlay: FC = () => {
-  const { game, phase, lang, hint, hintRead, words, run, activeCoach, marks, colors, looking, settings, recording, snapping, notice, queued, others, voices, lane: first, passing, left } = useGuide();
+  const { game, phase, lang, hint, hintRead, words, run, activeCoach, marks, fading, colors, looking, settings, recording, snapping, notice, queued, others, voices, lane: first, passing, left } = useGuide();
   const root = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     guide.inkAreas = () => inkAreas(root.current);
@@ -331,7 +368,9 @@ export const Overlay: FC = () => {
     <div id="skydeck-overlay" ref={attach} style={{ position: "fixed", inset: 0, zIndex: 7002, pointerEvents: "none" }}>
       <KeepComposited />
       {tick && <Tick />}
-      {!snapping && marks.map((mark, i) => <Shape key={i} mark={mark} lang={lang} />)}
+      <div style={{ position: "absolute", inset: 0, opacity: fading ? 0 : 1, transition: fading ? "opacity .4s" : undefined }}>
+        {!snapping && marks.map((mark, i) => <Shape key={i} mark={mark} lang={lang} />)}
+      </div>
       <Mascot coach={coach} place={settings?.crab ?? "top-center"} mood={mood} logo={colors.logo}
         color={problem ? colors.error : own} queued={queued}
         text={problem} left={left[coach] ?? []} />

@@ -1,7 +1,7 @@
 import { addEventListener, callable, removeEventListener } from "@decky/api";
 import { Navigation, Router } from "@decky/ui";
 import { useEffect, useState } from "react";
-import type { Kind } from "./sketch";
+import type { Kind, Mood, Point } from "./sketch";
 import { noteReplies, noteTitle, Reply, startNewNote } from "./steamNotes";
 
 export interface Mark {
@@ -10,6 +10,8 @@ export interface Mark {
   // fractions of the screen, 0..1
   x1: number; y1: number; x2: number; y2: number;
   about?: Area; // what an arrow or a cross is about, since these stand beside or on top of it
+  points?: Point[]; // along which a drag or a route goes
+  mood?: Mood;
   step?: number; // order to do things in
   color?: string; // fits the picture around it
 }
@@ -77,6 +79,7 @@ export interface State {
   run: number;
   activeCoach?: CoachId; // the one answering, even if the player has since switched
   marks: Mark[];
+  fading: boolean; // the marks are about to go
   others: CoachId[]; // the AIs that were asked besides the coach; each has a lane in this order
   voices: Second[];
   lane: number; // that of the coach's caption; the others follow below
@@ -131,7 +134,8 @@ const steamLanguage = async (): Promise<string> => {
 };
 const TASKS_MAX = 3; // the one being answered and those that wait; the last should not take much longer than 20 seconds
 const KEEP_SECONDS = 120; // upper bound for pinned comments
-export const MARK_SECONDS = 10; // from the first visible annotation, including streamed replies
+export const MARK_SECONDS = 5; // from when the last one was drawn
+const FADE_MS = 400; // of these
 const TITLE_MS = 1500; // the answer matters more than the title of a note
 const HOLD_MS = 350; // a press that lasts longer is for speaking
 const SPEAK_MS = 800; // but nobody says anything in less than this
@@ -147,13 +151,14 @@ const PLAN_STOP = 10; // percent left of the plan at which the rest is kept for 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export class Guide {
-  state: State = { game: currentGame(), phase: "idle", lang: "", hint: "", lastHint: "", queued: 0, recording: false, snapping: false, hintRead: false, words: true, run: 0, marks: [], watch: "", looking: false,
+  state: State = { game: currentGame(), phase: "idle", lang: "", hint: "", lastHint: "", queued: 0, recording: false, snapping: false, hintRead: false, words: true, run: 0, marks: [], fading: false, watch: "", looking: false,
     others: [], voices: [], lane: 0, passing: [], lastVoices: [], problems: {}, left: {},
     colors: { crab: "#d97757", logo: "#ffffff", error: "#ff6b6b", lanes: [LANE, LANE] } };
   private listeners = new Set<() => void>();
   private hideTimer?: ReturnType<typeof setTimeout>;
   private markTimer?: ReturnType<typeof setTimeout>;
   private marksExpired = false;
+  private marksShown = 0; // the most at a time in this run
   private autoTimer?: ReturnType<typeof setTimeout>;
   private gameTimer?: ReturnType<typeof setInterval>;
   private asking: "auto" | "manual" | false = false;
@@ -608,16 +613,25 @@ export class Guide {
     clearTimeout(this.markTimer);
     this.markTimer = undefined;
     this.marksExpired = false;
+    this.marksShown = 0;
+    if (this.state.fading) this.set({ marks: [], fading: false });
   }
 
-  /** Streaming updates and the final answer share one deadline for this picture. */
+  /** Streaming updates and the final answer share one deadline, which starts anew only when another mark is added. */
   private visibleMarks(marks: Mark[]) {
     if (this.marksExpired || this.state.settings?.marks === false || this.screen === "moving") return [];
-    if (marks.length && this.markTimer === undefined) {
+    if (marks.length > this.marksShown) {
       const run = this.run;
+      this.marksShown = marks.length;
+      clearTimeout(this.markTimer);
+      if (this.state.fading) this.set({ fading: false });
       this.markTimer = setTimeout(() => {
-        if (this.current(run)) this.expireMarks();
-      }, MARK_SECONDS * 1000);
+        if (!this.current(run)) return;
+        this.set({ fading: true });
+        this.markTimer = setTimeout(() => {
+          if (this.current(run)) this.expireMarks();
+        }, FADE_MS);
+      }, MARK_SECONDS * 1000 - FADE_MS);
     }
     return marks;
   }
@@ -626,7 +640,7 @@ export class Guide {
     clearTimeout(this.markTimer);
     this.markTimer = undefined;
     this.marksExpired = true;
-    this.set({ marks: [] });
+    this.set({ marks: [], fading: false });
     this.rest();
   }
 
@@ -647,8 +661,11 @@ export class Guide {
     this.set({ looking: true });
     try {
       const targets: Area[] = [], slides: Area[] = [];
-      for (const { type, x1, y1, x2, y2, about } of this.state.marks)
-        (["up", "down", "left", "right"].includes(type) ? slides : targets).push(about ?? [x1, y1, x2, y2]);
+      for (const { type, x1, y1, x2, y2, about, points } of this.state.marks) {
+        if (type === "drag" && points) targets.push(...points.map(([x, y]): Area => [x - 0.03, y - 0.05, x + 0.03, y + 0.05]));
+        else if (type === "route") slides.push([x1, y1, x2, y2].map((v, i) => Math.min(Math.max(v + (i < 2 ? -0.05 : 0.05), 0), 1)) as Area);
+        else (["up", "down", "left", "right"].includes(type) ? slides : targets).push(about ?? [x1, y1, x2, y2]);
+      }
       return await look(this.inkAreas(), targets, slides);
     } catch (e) {
       console.error("[Skydeck]", e);
@@ -685,11 +702,11 @@ export class Guide {
     this.screen = "same";
     this.set({ run: ++this.run, hintRead: !captions, words: captions, others: [], voices: [] });
     this.show("showing", `这是测试图层：弹幕${pinned ? "会停在这里" : "滑过一次就消失"}${marks ? `，标注会在 ${MARK_SECONDS} 秒后消失` : ""}`, !marks ? [] : this.visibleMarks([
-      { type: "circle", label: "圆圈", x1: 0.12, y1: 0.35, x2: 0.27, y2: 0.6 },
-      { type: "box", label: "方框", x1: 0.42, y1: 0.38, x2: 0.6, y2: 0.58 },
+      { type: "circle", mood: "delight", label: "惊喜", x1: 0.1, y1: 0.45, x2: 0.2, y2: 0.62 },
+      { type: "box", mood: "alarm", label: "危险", x1: 0.3, y1: 0.48, x2: 0.46, y2: 0.62 },
+      { type: "drag", label: "", x1: 0.55, y1: 0.6, x2: 0.8, y2: 0.6, points: [[0.55, 0.6], [0.8, 0.6]] },
+      { type: "route", label: "", x1: 0.1, y1: 0.74, x2: 0.45, y2: 0.9, points: [[0.1, 0.9], [0.2, 0.8], [0.32, 0.86], [0.45, 0.74]] },
       { type: "up", label: "向上看", x1: 0.9, y1: 0.43, x2: 0.96, y2: 0.56, about: [0.7, 0.2, 0.98, 0.8] },
-      { type: "underline", label: "", x1: 0.3, y1: 0.68, x2: 0.45, y2: 0.72 },
-      { type: "cross", label: "", x1: 0.584, y1: 0.36, x2: 0.612, y2: 0.405, about: [0.42, 0.38, 0.6, 0.58] },
     ]));
   };
 

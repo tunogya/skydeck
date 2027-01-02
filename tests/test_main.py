@@ -118,6 +118,28 @@ class Unit(unittest.TestCase):
         for role in main.PROMPTS:  # without captions the marks are all there is
             self.assertEqual("- marks: usually none" in main.PROMPTS[role], role == "main")
 
+    def test_lines_and_moods(self):
+        def one(kind, points=None, **k):
+            return (main.clean_marks([{"type": kind, "x1": 100, "y1": 100, "x2": 300, "y2": 200, "points": points, **k}], 1000, 1000) or [None])[0]
+        drag = one("drag", [[700, 800], [500, 500], [200, 900]], step=1, mood=None)
+        self.assertEqual((drag["points"], drag["step"]), ([[.7, .8], [.2, .9]], 1))
+        self.assertEqual([drag[k] for k in ("x1", "y1", "x2", "y2")], [.2, .8, .7, .9])
+        self.assertNotIn("mood", drag)
+        self.assertEqual(len(one("route", [[n * 10, n * 10] for n in range(30)])["points"]), main.POINTS_MAX)
+        for bad in (None, [], [[1, 2]], [[1, 2], [1, 2]], [[1], [2, 3]], "ab", [["a", 1], [2, 3]], 5):
+            self.assertIsNone(one("route", bad), bad)
+            self.assertIsNone(one("drag", bad), bad)
+        self.assertNotIn("points", one("circle", [[1, 2], [3, 4]]))
+        self.assertEqual([one("box", mood=m).get("mood") for m in ("delight", "alarm", "firm", "angry", None, 3)], ["delight", "alarm", "firm", None, None, None])
+        self.assertNotIn("mood", one("up", mood="alarm"))
+        big = one("cross", mood="firm")
+        self.assertEqual([big[k] for k in ("x1", "y1", "x2", "y2")], [.1, .1, .3, .2])
+        half = bytes((255, 210, 60)) * (main.THUMB_W * 20) + bytes(3 * main.THUMB_W * 20)
+        over, under = main.color_marks([one("route", [[100, 100], [900, 200]]), one("route", [[100, 800], [900, 900]])], half)
+        self.assertNotEqual(over["color"], under["color"])
+        for role, lines in (("main", True), ("marks", True), ("words", False)):
+            self.assertEqual(("- drag, route:" in main.PROMPTS[role], "- mood:" in main.PROMPTS[role]), (lines, lines))
+
     def test_cross_stands_at_the_corner(self):
         for box in ((200, 300, 400, 600), (0, 0, 1000, 1000), (900, 0, 1000, 20)):
             cross, = main.clean_marks([{"type": "cross", **dict(zip(("x1", "y1", "x2", "y2"), box))}], 1000, 1000)
