@@ -1,13 +1,15 @@
 import { addEventListener, callable, removeEventListener } from "@decky/api";
 import { Navigation, Router } from "@decky/ui";
 import { useEffect, useState } from "react";
+import type { Kind } from "./sketch";
 import { noteReplies, noteTitle, Reply, startNewNote } from "./steamNotes";
 
 export interface Mark {
-  type: "circle" | "box";
+  type: Kind;
   label: string;
   // fractions of the screen, 0..1
   x1: number; y1: number; x2: number; y2: number;
+  about?: Area; // what an arrow or a cross is about, since these stand beside or on top of it
   step?: number; // order to do things in
   color?: string; // fits the picture around it
 }
@@ -30,7 +32,7 @@ export interface Settings {
   hotkey: string;
   crab: string; // where it lives, such as "top-center"
   crab_idle: boolean;
-  marks: boolean; // circles, boxes and numbers; these or the captions are always on
+  marks: boolean; // circles, boxes, numbers and arrows; these or the captions are always on
   captions: boolean;
   pinned: boolean; // captions stand still instead of sliding by
   depth: Depth; // how much a first answer gives away
@@ -94,7 +96,7 @@ export interface State {
 const getSettings = callable<[], Settings>("get_settings");
 const setSetting = callable<[key: string, value: unknown, game: string], Settings>("set_setting");
 const analyze = callable<[game: string, question: string, auto: boolean, run: number, steamLang: string, noteTitle: string, covered: Area[], shot: number | null, watch: string], Answer>("analyze");
-const look = callable<[covered: Area[], targets: Area[]], Look>("look");
+const look = callable<[covered: Area[], targets: Area[], slides: Area[]], Look>("look");
 const cancel = callable<[run: number], void>("cancel");
 export const getCoaches = callable<[], Coach[]>("get_coaches");
 export const getNotes = callable<[game: string], string>("get_notes");
@@ -644,8 +646,10 @@ export class Guide {
   private async look(): Promise<Look> {
     this.set({ looking: true });
     try {
-      const targets = this.state.marks.map(({ x1, y1, x2, y2 }): Area => [x1, y1, x2, y2]);
-      return await look(this.inkAreas(), targets);
+      const targets: Area[] = [], slides: Area[] = [];
+      for (const { type, x1, y1, x2, y2, about } of this.state.marks)
+        (["up", "down", "left", "right"].includes(type) ? slides : targets).push(about ?? [x1, y1, x2, y2]);
+      return await look(this.inkAreas(), targets, slides);
     } catch (e) {
       console.error("[Skydeck]", e);
       return { error: "插件后端没有响应" };
@@ -683,6 +687,9 @@ export class Guide {
     this.show("showing", `这是测试图层：弹幕${pinned ? "会停在这里" : "滑过一次就消失"}${marks ? `，标注会在 ${MARK_SECONDS} 秒后消失` : ""}`, !marks ? [] : this.visibleMarks([
       { type: "circle", label: "圆圈", x1: 0.12, y1: 0.35, x2: 0.27, y2: 0.6 },
       { type: "box", label: "方框", x1: 0.42, y1: 0.38, x2: 0.6, y2: 0.58 },
+      { type: "up", label: "向上看", x1: 0.9, y1: 0.43, x2: 0.96, y2: 0.56, about: [0.7, 0.2, 0.98, 0.8] },
+      { type: "underline", label: "", x1: 0.3, y1: 0.68, x2: 0.45, y2: 0.72 },
+      { type: "cross", label: "", x1: 0.584, y1: 0.36, x2: 0.612, y2: 0.405, about: [0.42, 0.38, 0.6, 0.58] },
     ]));
   };
 

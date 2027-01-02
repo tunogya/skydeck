@@ -45,6 +45,10 @@ COACHES = {"claude": "Claude", "codex": "Codex"}
 PROGRAMS = {"claude": "claude", "codex": "codex"}
 EFFORTS = ("low", "medium", "high")
 MAX_MARKS = 8
+ARROWS = ("up", "down", "left", "right")  # the side where the rest of a map or list lies
+MARK_TYPES = ("circle", "box", "underline", "cross", *ARROWS)
+ARROW_LONG, ARROW_SHORT, CROSS = 1.3, 0.95, 0.45  # of a picture that is 16 wide and 10 high
+SLID = 0.12  # share of a map or list that looks different once it has been scrolled a little
 DEPTHS = ("nudge", "point", "answer")  # how much an answer gives away, from little to all
 DEFAULTS = {
     "coach": "claude",
@@ -57,7 +61,7 @@ DEFAULTS = {
     "auto_limit": 0,  # of those in an hour; 0: as many as come up
     "crab": "top-center",
     "crab_idle": True,
-    "marks": True,  # circles, boxes and numbers
+    "marks": True,  # circles, boxes, numbers and arrows
     "captions": True,  # one of these two is always on, else there would be nothing to see
     "pinned": False,  # captions stand still instead of sliding by
     "depth": "answer",  # how much it gives away; the player can ask for more
@@ -79,16 +83,18 @@ LANGUAGE_RULE = """- lang: the language you write in, as a BCP 47 code such as e
 SYSTEM_PROMPT = """You are a game coach. Each message has a screenshot of the player's screen; your answer is drawn on top of the game.
 
 Reply with one JSON object and nothing else:
-{"lang": string, "hint": string, "marks": [{"type": "circle"|"box", "label": string, "x1": int, "y1": int, "x2": int, "y2": int, "step": int}], "notes": string, "title": string, "scene": string}
+{"lang": string, "hint": string, "marks": [{"type": "circle"|"box"|"underline"|"cross"|"up"|"down"|"left"|"right", "label": string, "x1": int, "y1": int, "x2": int, "y2": int, "step": int}], "notes": string, "title": string, "scene": string}
 Write the keys in that order: the player sees the answer while you write it.
 
 LANGUAGE_RULE- First work out what kind of moment this is (a fight, a choice between options, finding the way, a puzzle, a menu) and what the player needs from it.
-- hint: what to do next. The player reads it in the middle of a game, so the marks do the work and the words stay few: at most 15 characters in Chinese or Japanese, or 8 words in other languages, when there are marks; at most 40 characters or 20 words when there are none. Call things by the names on the screen. Never describe in words what the marks already show.
+- hint: what to do next. The player reads it in the middle of a game, so the words stay few: at most 15 characters in Chinese or Japanese, or 8 words in other languages, when there are marks; at most 40 characters or 20 words when there are none. Call things by the names on the screen. Never describe in words what the marks already show.
 - When the player must choose, recommend one option, with the reason in a few words. Choosing nothing can be the best option.
 - When numbers matter (health, cost, damage, resources), read them from the screen, and check that the plan is affordable. Give only the one result that matters most.
 - Trust text and numbers on the screen over your memory of the game, which may be out of date. If something important is unreadable or hidden, say so briefly.
 - When the player is in real danger, look for unused items, consumables or abilities on the screen and suggest them.
-- marks: 0 to 8 items, as few as will do, that point at things visible in this screenshot. Coordinates are absolute pixels in the screenshot, origin top left. (x1,y1)-(x2,y2) is the bounding box of the thing. To show a way to go, mark the exit, door or path itself.
+- marks: usually none, since they cover the game. Draw them only when they are needed: the words alone would leave the player searching or mixing things up, such as one of several things that look alike, something small, easily missed or without a name on the screen, or an order of steps on different things. When the hint names something that is easy to find, or is not about a place, return an empty list. When the player asks where something is, mark it. At most 8 items, as few as will do, that point at things visible in this screenshot. Coordinates are absolute pixels in the screenshot, origin top left. (x1,y1)-(x2,y2) is the bounding box of the thing. To show a way to go, mark the exit, door or path itself.
+- circle: for one thing that is about as wide as high. box: for something long or large, or for several things side by side; the box goes around all of them. underline: for words, a number or a button with text. cross: a small cross at the corner of something that looks tempting but would be a mistake; only when a warning is worth more than the advice itself.
+- up, down, left, right: an arrow, which tells the player to scroll or slide a part of the picture, such as a map, a list or a page, because what they need now is out of sight. It names the side where the hidden part lies: "up" brings what is above the upper edge into view, whichever way a finger or stick has to move for that. Its box is the whole part of the picture that slides. Use it only when the picture shows that it goes on at that side (something is cut off at the edge, a path leads out, a scroll bar has room), and never for where to walk or aim, or to point at something visible. At most one, without step. When hint speaks of it, say where to look, such as "further up", never which way to drag.
 - label: usually "". At most 4 characters in Chinese or Japanese, or 2 short words in other languages, only when the mark alone would be unclear.
 - step: only when several things can be done now in a fixed order. Mark each one and number them 1, 2, 3... To move or use A on B, mark A as one step and B as the next. Stop at the point where the result is uncertain, and tell the player to ask again there. Otherwise leave step out.
 - The small, translucent sign at the edge of the screenshot (an orange block crab, or a cloud with a >_ prompt in it), sometimes with a small percentage or a +1 beside it, or a small sound wave in its place, is this tool's own, not part of the game. So is a line of outlined text that seems to float across the upper part of the picture: an earlier answer, still sliding by. Never mark, mention, quote or judge by either, and go by the game alone.
@@ -152,12 +158,13 @@ WORDS_PROMPT = adapt(
     (rule("hint:"), "- hint: what to do next. The player reads it in the middle of a game, so keep it short: at most 40 characters in Chinese or Japanese, or 20 words in other languages. "
      "Nothing is marked on the picture and you can't point at anything, so the words must be clear on their own: call things by the names on the screen, and say which one (such as the left one) when several look alike. "
      "When several things should be done in a fixed order, say them in that order, and stop at the point where the result is uncertain.\n"),
-    (rule("marks:"), ""), (rule("label:"), ""), (rule("step:"), ""),
+    (rule("marks:"), ""), (rule("circle:"), ""), (rule("up, down"), ""), (rule("label:"), ""), (rule("step:"), ""),
     (rule("Mark only"), "- Speak only of what you can actually see. If you are not sure what to do, say so. Never invent a location.\n"))
 # The player switched the captions off: the marks have to do all the work.
 MARKS_PROMPT = adapt(
     SYSTEM_PROMPT,
     (rule("hint:"), rule("hint:").rstrip("\n") + " The player has switched captions off and sees hint only when there are no marks or when they asked a question, so whenever something on the screen can be marked, mark it.\n"),
+    (rule("marks:"), "- marks: 0 to 8 items, as few as will do, that point at things visible in this screenshot." + rule("marks:").split("visible in this screenshot.")[1]),
     (rule("label:"), '- label: what to do with the marked thing, since no sentence explains it: at most 6 characters in Chinese or Japanese, or 3 short words in other languages. "" when the mark and its number already make that clear.\n'))
 # Writes down a spoken question for a coach that can't hear.
 LISTEN_PROMPT = """Each message has a recording of a player asking a question about a video game. Reply with one JSON object and nothing else: {"text": string}
@@ -282,6 +289,7 @@ READABLE = 3.5  # contrast; large bold text needs 3 (WCAG)
 MARK_COLORS = ("#ffd23f", "#3fe0ff", "#ff6ad5", "#8dff5a", "#ffffff")
 DISTINCT = 50  # distance between two colours (CIE Lab) from which a thin line is easy to spot
 LANES = tuple((0, top, 1, top + 0.05) for top in (0.14, 0.2, 0.26, 0.32))  # where the captions slide; new ones keep clear of earlier ones
+CAPTIONS_END = LANES[-1][3] + 0.01
 CRAB_AREAS = {
     "top-center": (0.36, 0.05, 0.64, 0.1), "middle-left": (0, 0.45, 0.26, 0.55),
     "top-left": (0, 0, 0.26, 0.09), "top-right": (0.74, 0, 1, 0.09),
@@ -407,12 +415,16 @@ def hidden_cells(covered, restless):
     return hidden
 
 
-def difference(old, new, covered=(), restless=()):
-    """Share (0..1) of the screen that looks different. Our own drawing, `covered`, does not count, nor do `restless` cells."""
+def difference(old, new, covered=(), restless=(), area=(0, 0, 1, 1)):
+    """Share (0..1) of the screen, or of an area on it, that looks different. Our own drawing, `covered`, does not count,
+    nor do `restless` cells."""
     if not old or len(old) != len(new):
         return 1.0
     hidden = hidden_cells(covered, restless)
-    seen = [abs(a - b) >= CELL_CHANGED for i, (a, b) in enumerate(zip(old, new)) if i not in hidden]
+    x1, x2 = (round(area[k] * THUMB_W) for k in (0, 2))
+    y1, y2 = (round(area[k] * THUMB_H) for k in (1, 3))
+    cells = (y * THUMB_W + x for y in range(y1, y2) for x in range(x1, x2))
+    seen = [abs(old[i] - new[i]) >= CELL_CHANGED for i in cells if i not in hidden]
     return sum(seen) / len(seen) if seen else 0.0
 
 
@@ -442,6 +454,21 @@ def target_changed(old, new, targets, covered, restless):
     return False
 
 
+def arrow_place(kind, x1, y1, x2, y2):
+    """Where to draw the arrow for a part of the picture that slides: where a scroll bar would be, so that it
+    hides little and, if there is room, keeps clear of the captions above."""
+    x, y = (x1 + x2) / 2, (y1 + y2) / 2
+    if kind in ("up", "down"):
+        w, h = ARROW_SHORT / 16, ARROW_LONG / 10
+        x = max(x, x2 - w / 2 - 0.02)
+        y = max(y, min(CAPTIONS_END + h / 2, y2 - h / 2))
+    else:
+        w, h = ARROW_LONG / 16, ARROW_SHORT / 10
+        y = max(y, y2 - h / 2 - 0.02)
+    x, y = min(max(x, w / 2), 1 - w / 2), min(max(y, h / 2), 1 - h / 2)
+    return {"x1": x - w / 2, "y1": y - h / 2, "x2": x + w / 2, "y2": y + h / 2}
+
+
 def clean_mark(m, width, height):
     """One mark with pixels turned into 0..1 fractions of the screen, or None if it is unusable."""
     try:
@@ -450,12 +477,18 @@ def clean_mark(m, width, height):
         y1, y2 = (min(max(float(m[k]) / height, 0), 1) for k in ("y1", "y2"))
     except (KeyError, TypeError, ValueError):
         return None
-    if kind not in ("circle", "box"):
+    if kind not in MARK_TYPES:
         return None
     x1, x2, y1, y2 = min(x1, x2), max(x1, x2), min(y1, y2), max(y1, y2)
     if abs(x2 - x1) < 0.002 and abs(y2 - y1) < 0.002:
         return None
     mark = {"type": kind, "label": str(m.get("label") or "")[:LABEL_MAX], "x1": x1, "y1": y1, "x2": x2, "y2": y2}
+    if kind in ARROWS:
+        return {**mark, **arrow_place(kind, x1, y1, x2, y2), "about": [x1, y1, x2, y2]}
+    if kind == "cross":  # small and at the corner, so that the thing itself stays readable
+        x, y, w, h = x2 - 0.005, y1 + 0.01, CROSS / 16, CROSS / 10
+        x, y = min(max(x, w / 2), 1 - w / 2), min(max(y, h / 2), 1 - h / 2)
+        mark.update(x1=x - w / 2, y1=y - h / 2, x2=x + w / 2, y2=y + h / 2, about=[x1, y1, x2, y2])
     step = m.get("step")
     if type(step) is int and 1 <= step <= 99:
         mark["step"] = step
@@ -464,7 +497,9 @@ def clean_mark(m, width, height):
 
 def clean_marks(raw, width, height):
     marks = [clean_mark(m, width, height) for m in raw] if isinstance(raw, list) else []
-    return [m for m in marks if m][:MAX_MARKS]
+    marks = [m for m in marks if m]
+    arrow = next((m for m in marks if m["type"] in ARROWS), None)  # two of them would contradict each other
+    return [m for m in marks if m["type"] not in ARROWS or m is arrow][:MAX_MARKS]
 
 
 def clean_lang(lang):
@@ -663,7 +698,7 @@ ANSWER_SCHEMA = {
             "type": "object", "additionalProperties": False,
             "required": ["type", "label", "x1", "y1", "x2", "y2", "step"],
             "properties": {
-                "type": {"type": "string", "enum": ["circle", "box"]}, "label": {"type": "string"},
+                "type": {"type": "string", "enum": list(MARK_TYPES)}, "label": {"type": "string"},
                 **{k: {"type": "integer"} for k in ("x1", "y1", "x2", "y2")}, "step": {"type": ["integer", "null"]},
             }}},
         "notes": {"type": "string"},
@@ -1445,11 +1480,12 @@ class Plugin:
             if coach not in self.voices or self.voices[coach].task.done():
                 await self._drop_worker(coach)
 
-    async def look(self, covered, targets=()):
+    async def look(self, covered, targets=(), slides=()):
         """Compare the screen with the last one the coach saw, without asking anyone.
 
         changed: it is a different picture. settled: it has stopped moving since the previous look.
-        skip: even so there is no use in asking about it, since it is empty or was answered a moment ago."""
+        skip: even so there is no use in asking about it, since it is empty or was answered a moment ago.
+        slides: the map or list that an arrow is about. Once it moves, the arrow has done its work."""
         started = time.monotonic()
         try:
             thumb = await glance()
@@ -1465,7 +1501,9 @@ class Plugin:
             return {"changed": self.asked_thumb is None, "settled": True, "skip": False}
         restless = self._restless(thumb)
         # Keep the local signal separate: losing a target must never trigger another AI request.
-        moved = target_changed(self.asked_thumb, thumb, targets, covered + self.asked_covered, restless)
+        ours = covered + self.asked_covered
+        moved = target_changed(self.asked_thumb, thumb, targets, ours, restless) or any(
+            difference(self.asked_thumb, thumb, ours, restless, area) >= SLID for area in slides)
         covered = covered + list(targets)
         changed = difference(self.asked_thumb, thumb, covered + self.asked_covered, restless) >= CHANGED
         settled = difference(self.prev_thumb, thumb, covered + self.prev_covered, restless) < SETTLED

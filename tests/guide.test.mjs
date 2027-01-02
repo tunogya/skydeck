@@ -585,6 +585,21 @@ test("a stationary target stays until it moves, even when the rest of the scene 
   assert.deepEqual([guide.state.marks.length, guide.state.hint], [0, "stay"]);
 });
 
+test("an arrow goes once its map slides, and only the map is watched for that", async t => {
+  const looks = [];
+  const { guide, requests, tap } = setup(t, {
+    look: async (covered, targets, slides) => { looks.push([targets, slides]); return { changed: false, targetChanged: looks.length > 1, settled: true }; },
+  });
+  await tap();
+  requests[0].resolve({ hint: "further up", marks: [{ type: "up", x1: 0.9, y1: 0.4, x2: 0.96, y2: 0.5, about: [0.2, 0, 1, 1] }, { type: "cross", x1: 0.3, y1: 0.1, x2: 0.33, y2: 0.15, about: [0.1, 0.1, 0.3, 0.4] }] });
+  await nextTurn();
+  await pass(t, 1);
+  assert.equal(JSON.stringify(looks[0]), "[[[0.1,0.1,0.3,0.4]],[[0.2,0,1,1]]]");
+  assert.equal(guide.state.marks.length, 2);
+  await pass(t, 1);
+  assert.equal(guide.state.marks.length, 0);
+});
+
 test("local motion clears streamed steps for good while the full picture stays the same", async t => {
   const mark = { x1: 0.5, y1: 0.4, x2: 0.6, y2: 0.7, step: 1 };
   const looks = [];

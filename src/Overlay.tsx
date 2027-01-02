@@ -1,8 +1,9 @@
 import { addEventListener, removeEventListener } from "@decky/api";
 import * as DeckyUI from "@decky/ui";
-import { CSSProperties, FC, useCallback, useEffect, useRef, useState } from "react";
-import { hintFont, isRightToLeft, loadHintFont, neededFonts, plainFont } from "./font";
+import { CSSProperties, FC, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { hintFont, isRightToLeft, loadHintFont, neededFonts, } from "./font";
 import { Area, CoachId, guide, Lane, Left, Mark, useGuide } from "./guide";
+import { PEN, sketch } from "./sketch";
 import { DOT, microphoneWave, waveHeights } from "./wave";
 
 // Steam's own hook that keeps its UI layer composited over the running game.
@@ -251,31 +252,43 @@ const Mascot: FC<{ coach: CoachId; place: string; mood: Mood; color: string; log
 
 const Label: FC<{ x: number; y: number; text: string; lang: string; color: string }> = ({ x, y, text, lang, color }) => (
   <div className={INK} lang={lang || "zh-CN"} style={{
-    position: "absolute", left: pct(clamp(x, 0.07, 0.93)), top: pct(clamp(y, 0.01, 0.93)),
-    transform: "translateX(-50%)", padding: "2px 8px", borderRadius: 6, whiteSpace: "nowrap",
-    background: color, color: "#111", fontFamily: plainFont(lang), fontSize: 17, fontWeight: 700, lineHeight: "24px",
+    position: "absolute", left: pct(clamp(x, 0.07, 0.93)), top: pct(clamp(y, 0.01, 0.93)), transform: "translateX(-50%)",
+    whiteSpace: "nowrap", ...captionStyle(lang, { text: color, edge: "#1c0f0a", crab: color, logo: color }), fontSize: 25, lineHeight: "30px",
   }}>{text}</div>
 );
 
+// A blot of the pen with the number in it.
+const BLOT = "M1 15C2 6 10 0 20 1C31 1 39 8 38 19C38 30 31 38 20 38C9 39 0 27 1 15Z";
 const Step: FC<{ x: number; y: number; step: number; color: string }> = ({ x, y, step, color }) => (
   <div className={INK} style={{
-    position: "absolute", left: pct(clamp(x, 0.02, 0.98)), top: pct(clamp(y, 0.03, 0.97)),
-    transform: "translate(-50%, -50%)", minWidth: 36, height: 36, boxSizing: "border-box", borderRadius: 18,
-    border: `3px solid ${color}`, background: "#111", color,
-    fontSize: 22, fontWeight: 800, lineHeight: "30px", textAlign: "center",
-  }}>{step}</div>
+    position: "absolute", left: pct(clamp(x, 0.02, 0.98)), top: pct(clamp(y, 0.03, 0.97)), transform: "translate(-50%, -50%)",
+    width: 39, height: 39, color: "#1c0f0a", fontFamily: hintFont(""), fontSize: 28, lineHeight: "39px", textAlign: "center",
+  }}>
+    <svg width="39" height="39" viewBox="0 0 39 39" style={{ position: "absolute", left: 0, top: 0, overflow: "visible", transform: `rotate(${step * 70}deg)` }}>
+      <path d={BLOT} fill={color} stroke={EDGE} strokeWidth="1.5" />
+    </svg>
+    <span style={{ position: "relative" }}>{step}</span>
+  </div>
 );
 
+const SCREEN = [1280, 800]; // what the lines are made for; other screens stretch them
+
 const Shape: FC<{ mark: Mark; lang: string }> = ({ lang, mark: { type, label, x1, y1, x2, y2, step, color = YELLOW } }) => {
+  const [width, height] = [Math.max((x2 - x1) * SCREEN[0], 1), Math.max((y2 - y1) * SCREEN[1], 1)];
+  const paths = useMemo(() => sketch(type, width, height, Math.round(x1 * 1e3) * 1009 + Math.round(y1 * 1e3)), [type, x1, y1, width, height]);
+  const around = type === "circle" || type === "box", outside = around || type === "underline";
   return <>
-    <div style={{
-      position: "absolute", left: pct(x1), top: pct(y1), width: pct(x2 - x1), height: pct(y2 - y1),
-      margin: -6, padding: 6, boxSizing: "content-box",
-      border: `4px solid ${color}`, borderRadius: type === "circle" ? "50%" : 10,
-      boxShadow: `0 0 0 2px ${EDGE}, inset 0 0 0 2px ${EDGE}`,
-    }} />
+    {/* An arrow or a cross covers what is under it, so it counts as our own drawing. Lines around or below a thing do not: the thing is looked at. */}
+    <div className={outside ? undefined : INK}
+      style={{ position: "absolute", left: pct(x1), top: pct(type === "underline" ? Math.min(y1, 0.96 - (y2 - y1)) : y1), width: pct(x2 - x1), height: pct(y2 - y1) }}>
+      <svg width="100%" height="100%" viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" style={{ display: "block", overflow: "visible" }}>
+        {/* the edges first, so that none crosses a line */}
+        {[EDGE, color].map((ink, layer) => paths.map((d, i) => <path key={`${layer} ${i}`} d={d} fill="none" stroke={ink}
+          strokeWidth={(outside || type === "cross" ? PEN : PEN + 4) + (layer ? 0 : 3)} strokeLinecap="round" strokeLinejoin="round" />))}
+      </svg>
+    </div>
     {label && <Label x={(x1 + x2) / 2} y={y1 > 0.08 ? y1 - 0.06 : y2 + 0.02} text={label} lang={lang} color={color} />}
-    {step && <Step x={x1} y={y1} step={step} color={color} />}
+    {step && <Step x={x1 - 0.008} y={y1 - 0.012} step={step} color={color} />}
   </>;
 };
 
@@ -304,7 +317,7 @@ export const Overlay: FC = () => {
     if (v.hint && (pinned || !v.read) && lane > first)
       captions.push({ run, text: v.hint, lang: v.lang, lane, colors: inLane(lane), sign: v.coach, onRead: () => guide.onSecondRead(v.coach) });
   }
-  const fonts = neededFonts(captions);
+  const fonts = neededFonts([...captions, ...marks.flatMap(({ label, step }) => [{ lang, text: label }, { lang: "", text: step ? `${step}` : "" }])]);
   const attach = useCallback((el: HTMLDivElement | null) => {
     root.current = el;
     if (el) loadHintFont(el.ownerDocument, fonts);

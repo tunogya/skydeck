@@ -71,7 +71,7 @@ The game receives R5 too. If that clashes, choose L4, L5 or R4 in the settings.
 ## How answers look
 
 - **Comments** slide by once and leave the screen by themselves; no press interrupts them. If they are too quick for you, pin them.
-- **Annotations** (circles, boxes and step numbers) point out what matters. They stay for 10 seconds at most, and go away together sooner if something they point at moves or changes, or the scene does. If the picture has already changed when the answer is ready, you only get words.
+- **Annotations** appear only when words alone would leave you searching. They look drawn with a marker: a loop around one thing or several, a line under words or a button, a small cross on what not to pick, and step numbers. When what you need is out of sight on a map or list, an arrow shows which side to scroll to: up means there is more to see above. They stay for 10 seconds at most, and go away together sooner if something they point at moves or changes, or the scene does. If the picture has already changed when the answer is ready, you only get words.
 - **The icon** sits translucent at the edge of the screen. Claude is a crab, which walks while thinking; Codex has its own logo, which brightens and fades. If something goes wrong, the reason is written by it. When 25% or less of the coach's allowance is left, it says how much.
 - **Steam notes**: to look back at comments that have gone by, open the game's Steam notes. Everything from one run or chapter is in one note, with a title by the coach that you can change. The newest scene is on top, and up to 20 scenes are kept in each note. Your own notes are left alone.
 
