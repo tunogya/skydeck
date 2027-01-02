@@ -3,7 +3,7 @@ import * as DeckyUI from "@decky/ui";
 import { CSSProperties, FC, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { hintFont, isRightToLeft, loadHintFont, neededFonts, } from "./font";
 import { Area, CoachId, guide, Lane, Left, Mark, useGuide } from "./guide";
-import { PEN, sketch } from "./sketch";
+import { sketch } from "./sketch";
 import { DOT, microphoneWave, waveHeights } from "./wave";
 
 // Steam's own hook that keeps its UI layer composited over the running game.
@@ -283,8 +283,8 @@ const Shape: FC<{ mark: Mark; lang: string }> = ({ lang, mark: { type, label, x1
       style={{ position: "absolute", left: pct(x1), top: pct(type === "underline" ? Math.min(y1, 0.96 - (y2 - y1)) : y1), width: pct(x2 - x1), height: pct(y2 - y1) }}>
       <svg width="100%" height="100%" viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" style={{ display: "block", overflow: "visible" }}>
         {/* the edges first, so that none crosses a line */}
-        {[EDGE, color].map((ink, layer) => paths.map((d, i) => <path key={`${layer} ${i}`} d={d} fill="none" stroke={ink}
-          strokeWidth={(outside || type === "cross" ? PEN : PEN + 4) + (layer ? 0 : 3)} strokeLinecap="round" strokeLinejoin="round" />))}
+        {paths.map((d, i) => <path key={i} d={d} fill="none" stroke={EDGE} strokeWidth="3" strokeLinejoin="round" />)}
+        {paths.map((d, i) => <path key={`f${i}`} d={d} fill={color} stroke={color} strokeWidth="0.5" strokeLinejoin="round" />)}
       </svg>
     </div>
     {label && <Label x={(x1 + x2) / 2} y={y1 > 0.08 ? y1 - 0.06 : y2 + 0.02} text={label} lang={lang} color={color} />}
