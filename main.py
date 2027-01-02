@@ -1670,6 +1670,7 @@ class Plugin:
                     marks[:] = [m for m in marks if m["type"] not in LINES]
                     for mark in marks:
                         mark.pop("step", None)
+                        mark.pop("mood", None)
 
             async def on_text(so_far):
                 nonlocal shown, first
