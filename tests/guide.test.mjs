@@ -585,6 +585,21 @@ test("a stationary target stays until it moves, even when the rest of the scene 
   assert.deepEqual([guide.state.marks.length, guide.state.hint], [0, "stay"]);
 });
 
+test("an arrow goes once its map slides, and only the map is watched for that", async t => {
+  const looks = [];
+  const { guide, requests, tap } = setup(t, {
+    look: async (covered, targets, slides) => { looks.push([targets, slides]); return { changed: false, targetChanged: looks.length > 1, settled: true }; },
+  });
+  await tap();
+  requests[0].resolve({ hint: "further up", marks: [{ type: "up", x1: 0.9, y1: 0.4, x2: 0.96, y2: 0.5, about: [0.2, 0, 1, 1] }, { type: "cross", x1: 0.3, y1: 0.1, x2: 0.33, y2: 0.15, about: [0.1, 0.1, 0.3, 0.4] }] });
+  await nextTurn();
+  await pass(t, 1);
+  assert.equal(JSON.stringify(looks[0]), "[[[0.1,0.1,0.3,0.4]],[[0.2,0,1,1]]]");
+  assert.equal(guide.state.marks.length, 2);
+  await pass(t, 1);
+  assert.equal(guide.state.marks.length, 0);
+});
+
 test("local motion clears streamed steps for good while the full picture stays the same", async t => {
   const mark = { x1: 0.5, y1: 0.4, x2: 0.6, y2: 0.7, step: 1 };
   const looks = [];
@@ -619,7 +634,7 @@ test("local changes clear automatic annotations without asking again", async t =
   assert.deepEqual([guide.state.marks.length, guide.state.hint, requests.length], [0, "keep", 1]);
 });
 
-test("annotations expire from their first appearance even with a slow stream and a stuck look", async t => {
+test("annotations fade 5 seconds after the last one was added even with a slow stream and a stuck look", async t => {
   const { guide, requests, tap, events } = setup(t, {
     look: () => new Promise(() => {}),
     get_settings: async () => ({ marks: true, captions: true, pinned: true }),
@@ -627,17 +642,45 @@ test("annotations expire from their first appearance even with a slow stream and
   await tap();
   const { run, resolve } = requests[0];
   events.partial(run, "en", "first", [{ step: 1 }]);
-  await pass(t, 9);
+  await pass(t, 4);
   events.partial(run, "en", "second", [{ step: 1 }, { step: 2 }]);
-  assert.equal(guide.state.marks.length, 2);
-  await pass(t, 1);
-  assert.equal(guide.state.marks.length, 0);
+  await pass(t, 4);
+  events.partial(run, "en", "second and more words", [{ step: 1 }, { step: 2 }]); // no further mark
+  assert.deepEqual([guide.state.marks.length, guide.state.fading], [2, false]);
+  t.mock.timers.tick(700);
+  assert.deepEqual([guide.state.marks.length, guide.state.fading], [2, true]);
+  t.mock.timers.tick(500);
+  assert.deepEqual([guide.state.marks.length, guide.state.fading], [0, false]);
   events.partial(run, "en", "more", [{}]);
   assert.equal(guide.state.marks.length, 0);
   resolve({ hint: "final", marks: [{ step: 1 }] });
   await nextTurn();
   guide.onHintRead();
   assert.deepEqual([guide.state.marks.length, guide.state.hint, guide.state.phase], [0, "final", "showing"]);
+});
+
+test("strokes keep to the pen: 4 to 8 pixels wide, 150 to 350 ms, the same each time", () => {
+  const exports = {};
+  runInNewContext(compile("sketch"), { exports });
+  const kinds = ["circle", "box", "underline", "cross", "up", "down", "left", "right", "drag", "route"];
+  const count = {};
+  for (const kind of kinds) for (const mood of [undefined, "delight", "alarm", "firm"]) for (const [width, height] of [[1, 1], [40, 30], [300, 60], [1280, 800]]) {
+    const points = [[0, height], [width / 2, height / 3], [width, 0]];
+    const make = () => exports.sketch({ kind, width, height, seed: 7, points, mood });
+    const strokes = make();
+    assert.equal(JSON.stringify(strokes), JSON.stringify(make()));
+    count[`${kind} ${mood}`] = strokes.length;
+    for (const { shape, spine, ms } of strokes) {
+      assert.doesNotMatch(shape + spine, /NaN|Infinity/);
+      assert.ok(ms >= 150 && ms <= 350);
+      const sides = shape.slice(1, -1).split("L").map(p => p.split(" ").map(Number)), n = spine.split("L").length;
+      for (let i = 0; i < n; i++) { // left side, three points of the cap, right side backwards, the other cap
+        const [a, b] = [sides[i], sides[2 * n + 2 - i]], wide = Math.hypot(a[0] - b[0], a[1] - b[1]);
+        assert.ok(wide > 3.8 && wide < 8.2, `${kind} ${mood} ${width}: ${wide}`);
+      }
+    }
+  }
+  assert.deepEqual([count["circle undefined"], count["circle alarm"], count["cross firm"], count["drag undefined"]], [1, 4, 2, 3]);
 });
 
 test("a new answer gets its own annotation deadline even with comments off", async t => {
@@ -648,13 +691,13 @@ test("a new answer gets its own annotation deadline even with comments off", asy
   await tap();
   requests[0].resolve({ marks: [{}] });
   await nextTurn();
-  await pass(t, 7);
+  await pass(t, 3);
   await tap();
   requests[1].resolve({ marks: [{ step: 2 }] });
   await nextTurn();
-  await pass(t, 9);
+  await pass(t, 4);
   assert.equal(guide.state.marks[0].step, 2);
-  await pass(t, 1);
+  await pass(t, 2);
   assert.deepEqual([guide.state.marks.length, guide.state.phase], [0, "idle"]);
 });
 

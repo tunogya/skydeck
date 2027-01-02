@@ -99,6 +99,78 @@ class Unit(unittest.TestCase):
             with self.assertRaises(main.GuideError):
                 main.parse_answer(bad, 1280, 800)
 
+    def test_arrows(self):
+        """Where a scroll bar would be, one at most, without a number; the sliding part comes along."""
+        def marks(*kinds, box=(0, 0, 1000, 1000)):
+            m = [{"type": k, "label": "", **dict(zip(("x1", "y1", "x2", "y2"), box)), "step": 1} for k in kinds]
+            return main.parse_answer(json.dumps({"hint": "x", "marks": m}), 1000, 1000)["marks"]
+        self.assertEqual([m["type"] for m in marks("box", "up", "down", "circle")], ["box", "up", "circle"])
+        for kind in main.ARROWS:
+            for box in ((0, 0, 1000, 1000), (100, 0, 300, 250), (0, 900, 1000, 1000), (990, 0, 1000, 1000), (0, 0, 9, 9)):
+                arrow, = marks(kind, box=box)
+                self.assertNotIn("step", arrow)
+                self.assertEqual(arrow["about"], [v / 1000 for v in box])
+                self.assertTrue(-1e-9 <= arrow["x1"] < arrow["x2"] <= 1 + 1e-9 and -1e-9 <= arrow["y1"] < arrow["y2"] <= 1 + 1e-9, arrow)
+            self.assertGreater(marks(kind)[0]["y1"], main.LANES[-1][3])
+        self.assertEqual(main.ANSWER_SCHEMA["properties"]["marks"]["items"]["properties"]["type"]["enum"], list(main.MARK_TYPES))
+        for role, arrows in (("main", True), ("marks", True), ("words", False), ("second", False)):
+            self.assertEqual("- up, down, left, right:" in main.PROMPTS[role], arrows)
+        for role in main.PROMPTS:  # without captions the marks are all there is
+            self.assertEqual("- marks: usually none" in main.PROMPTS[role], role == "main")
+
+    def test_lines_and_moods(self):
+        def one(kind, points=None, **k):
+            return (main.clean_marks([{"type": kind, "x1": 100, "y1": 100, "x2": 300, "y2": 200, "points": points, **k}], 1000, 1000) or [None])[0]
+        drag = one("drag", [[700, 800], [500, 500], [200, 900]], step=1, mood=None)
+        self.assertEqual((drag["points"], drag["step"]), ([[.7, .8], [.2, .9]], 1))
+        self.assertEqual([drag[k] for k in ("x1", "y1", "x2", "y2")], [.2, .8, .7, .9])
+        self.assertNotIn("mood", drag)
+        self.assertEqual(len(one("route", [[n * 10, n * 10] for n in range(30)])["points"]), main.POINTS_MAX)
+        for bad in (None, [], [[1, 2]], [[1, 2], [1, 2]], [[1], [2, 3]], "ab", [["a", 1], [2, 3]], 5):
+            self.assertIsNone(one("route", bad), bad)
+            self.assertIsNone(one("drag", bad), bad)
+        self.assertNotIn("points", one("circle", [[1, 2], [3, 4]]))
+        self.assertEqual([one("box", mood=m).get("mood") for m in ("delight", "alarm", "firm", "angry", None, 3)], ["delight", "alarm", "firm", None, None, None])
+        self.assertNotIn("mood", one("up", mood="alarm"))
+        big = one("cross", mood="firm")
+        self.assertEqual([big[k] for k in ("x1", "y1", "x2", "y2")], [.1, .1, .3, .2])
+        half = bytes((255, 210, 60)) * (main.THUMB_W * 20) + bytes(3 * main.THUMB_W * 20)
+        over, under = main.color_marks([one("route", [[100, 100], [900, 200]]), one("route", [[100, 800], [900, 900]])], half)
+        self.assertNotEqual(over["color"], under["color"])
+        for role, lines in (("main", True), ("marks", True), ("words", False)):
+            self.assertEqual(("- drag, route:" in main.PROMPTS[role], "- mood:" in main.PROMPTS[role]), (lines, lines))
+
+    def test_cross_stands_at_the_corner(self):
+        for box in ((200, 300, 400, 600), (0, 0, 1000, 1000), (900, 0, 1000, 20)):
+            cross, = main.clean_marks([{"type": "cross", **dict(zip(("x1", "y1", "x2", "y2"), box))}], 1000, 1000)
+            self.assertEqual(cross["about"], [v / 1000 for v in box])
+            self.assertTrue(0 <= cross["x1"] < cross["x2"] <= 1 and 0 <= cross["y1"] < cross["y2"] <= 1, cross)
+            self.assertLess(cross["x2"] - cross["x1"], .05)
+
+    def test_scrolling_a_map_ends_its_arrow(self):
+        """A sparse map on one shade, scrolled by a twentieth of the screen; only the arrow is ours."""
+        w, h = main.THUMB_W, main.THUMB_H
+        def view(by):
+            return bytes(60 if x % 7 < 2 and (y + by) % 6 < 2 else 180 for y in range(h) for x in range(w))
+        arrow, = main.clean_marks([{"type": "up", "x1": 20, "y1": 0, "x2": 80, "y2": 100}], 100, 100)
+        ink = [[arrow[k] for k in ("x1", "y1", "x2", "y2")]]
+
+        async def look(thumb):
+            p = main.Plugin()
+            await p._main()
+            p.asked_thumb = p.prev_thumb = view(0)
+            try:
+                with patch.object(main, "glance", AsyncMock(return_value=thumb)):
+                    return (await p.look(ink, [], [arrow["about"]]))["targetChanged"]
+            finally:
+                await p._unload()
+        drawn = bytearray(view(0))
+        for y in range(int(arrow["y1"] * h), int(arrow["y2"] * h) + 1):
+            for x in range(int(arrow["x1"] * w), int(arrow["x2"] * w) + 1):
+                drawn[y * w + x] = 255
+        self.assertFalse(asyncio.run(look(bytes(drawn))))
+        self.assertTrue(asyncio.run(look(view(2))))
+
     def test_steps(self):
         def marks(steps):
             m = [{"type": "box", "x1": 0, "y1": 0, "x2": 9, "y2": 9, "step": s} for s in steps]
@@ -375,7 +447,7 @@ class Unit(unittest.TestCase):
     def test_switches(self):
         """Without marks the words stand alone, without captions nobody else is asked, and one of the two is always on."""
         words, marks = main.PROMPTS["words"], main.PROMPTS["marks"]
-        for gone in ("x1", "bounding box", "step:", "label:", "the marks do the work", "return no marks"):
+        for gone in ("x1", "bounding box", "step:", "label:", "the words stay few", "return no marks"):
             self.assertIn(gone, main.PROMPTS["main"]); self.assertNotIn(gone, words)
         self.assertIn("clear on their own", words); self.assertIn("captions off", marks); self.assertIn("x1", marks)
         self.assertEqual(main.SCHEMAS["words"]["required"], ["lang", "hint", "notes", "title", "scene"])
